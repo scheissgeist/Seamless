@@ -283,7 +283,11 @@ static uint8_t* __fastcall SerializeHook(void* thisPtr, uint8_t* target) {
         }
     }
 
-    // Log session, item, and interaction messages for debugging
+    // Log session, item, and interaction messages for debugging.
+    // Filter list expanded 2026-04-27: live two-PC test confirmed that
+    // RequestNotifyKillEnemy (opcode 0x03F6) and similar Notify-class
+    // events were firing but not logged because their class names don't
+    // contain any of the prior substrings. Adding catch-all terms.
     if (strstr(className, "Session") || strstr(className, "Sign") ||
         strstr(className, "Guest") || strstr(className, "BreakIn") ||
         strstr(className, "Leave") || strstr(className, "Return") ||
@@ -292,7 +296,13 @@ static uint8_t* __fastcall SerializeHook(void* thisPtr, uint8_t* target) {
         strstr(className, "Item") || strstr(className, "Buy") ||
         strstr(className, "Chest") || strstr(className, "Treasure") ||
         strstr(className, "Bonfire") || strstr(className, "Visit") ||
-        strstr(className, "Boss") || strstr(className, "FogWall")) {
+        strstr(className, "Boss") || strstr(className, "FogWall") ||
+        strstr(className, "Notify") || strstr(className, "Kill") ||
+        strstr(className, "Enemy") || strstr(className, "Death") ||
+        strstr(className, "Defeat") || strstr(className, "Enter") ||
+        strstr(className, "Event") || strstr(className, "Door") ||
+        strstr(className, "Lock") || strstr(className, "Open") ||
+        strstr(className, "Pick")) {
         LOG_INFO("[PROTOBUF >>] %s (seamless=%s)", className,
                  g_seamlessActive.load() ? "ON" : "OFF");
     }
