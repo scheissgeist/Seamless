@@ -764,31 +764,61 @@ bool PlayerSync::MaxPhantomTimer() {
 // Runs every 5 seconds while seamless is active.
 // ============================================================================
 void PlayerSync::EnableSummoning() {
-    if (!DS2Coop::Hooks::ProtobufHooks::IsSeamlessActive()) return;
+    // Diagnostic note (2026-04-27): on a live two-PC test the joiner (PC2) was
+    // blocked from resting at bonfires while seamless=ON. None of the prior
+    // EnableSummoning state-change logs fired on PC2, masking whether the
+    // patches were entering the right code paths or finding the right values.
+    //
+    // This version:
+    //  - Logs entry/exit reasons unconditionally so we know the function ran.
+    //  - Drops the 10-attempt scan cap on TeamType (joiner may need >10 tries
+    //    before the heap-allocated TeamType=513 exists).
+    //  - Reads + logs every patched value's pre-patch state every 5s so we
+    //    can see what's actually in PC2's memory, not just transitions.
+    //
+    // Throttle the verbose [ENSUM] dump to once per 5s to keep log clean while
+    // the per-second patch loop still runs.
 
     auto& resolver = DS2Coop::AddressResolver::GetInstance();
     uintptr_t gmImp = resolver.GetGameManagerImp();
+    uintptr_t netSession = resolver.GetNetSessionManager();
+    bool seamless = DS2Coop::Hooks::ProtobufHooks::IsSeamlessActive();
+
+    static uint64_t s_lastDumpTick = 0;
+    uint64_t now = GetTickCount64();
+    bool doDump = (now - s_lastDumpTick) >= 5000;
+    if (doDump) s_lastDumpTick = now;
+
+    if (doDump) {
+        LOG_INFO("[ENSUM] entry seamless=%d gmImp=0x%llX netSession=0x%llX",
+                 seamless ? 1 : 0, (unsigned long long)gmImp,
+                 (unsigned long long)netSession);
+    }
+
+    if (!seamless) return;
     if (!gmImp) return;
 
     // ==========================================================================
     // 1. TeamType patch (CE-verified, 2026-04-02)
-    //
-    // Heap-allocated uint16 written by DarkSoulsII.exe+0xDF1719.
     // 0=Host, 513=WhitePhantom, 515=Sunbro, 1799=DarkSpirit.
     // Scan for value 513 near player data, cache address, keep writing 0.
+    // No retry cap: keep scanning every call until found, since a joining
+    // phantom may not have TeamType allocated until well into the session.
     // ==========================================================================
     static uintptr_t s_teamTypeAddr = 0;
-    static int s_scanAttempts = 0;
     static bool s_teamTypeLogged = false;
+    uint16_t teamTypeVal = 0xFFFF;
 
     if (s_teamTypeAddr != 0) {
         __try {
             uint16_t val = 0;
             if (Memory::Read<uint16_t>(s_teamTypeAddr, &val)) {
+                teamTypeVal = val;
                 if (val == 513 || val == 514 || val == 515 || val == 516) {
                     Memory::Write<uint16_t>(s_teamTypeAddr, (uint16_t)0);
                     if (!s_teamTypeLogged) {
-                        LOG_INFO("TeamType PATCHED to Host (was %u) at 0x%llX", val, s_teamTypeAddr);
+                        LOG_INFO("TeamType PATCHED to Host (was %u) at 0x%llX",
+                                 val, (unsigned long long)s_teamTypeAddr);
                         s_teamTypeLogged = true;
                     }
                 }
@@ -800,8 +830,7 @@ void PlayerSync::EnableSummoning() {
             s_teamTypeAddr = 0;
             s_teamTypeLogged = false;
         }
-    } else if (s_scanAttempts <= 10) {
-        s_scanAttempts++;
+    } else {
         __try {
             uintptr_t searchBases[4] = {0};
             int baseCount = 0;
@@ -828,7 +857,9 @@ void PlayerSync::EnableSummoning() {
                         Memory::Read<uint16_t>(base + offset, &check);
                         if (check == 0) {
                             s_teamTypeAddr = base + offset;
-                            LOG_INFO("TeamType FOUND at 0x%llX (base+0x%llX), set to 0", s_teamTypeAddr, offset);
+                            LOG_INFO("TeamType FOUND at 0x%llX (base+0x%llX), set to 0",
+                                     (unsigned long long)s_teamTypeAddr,
+                                     (unsigned long long)offset);
                             break;
                         }
                     }
@@ -838,53 +869,43 @@ void PlayerSync::EnableSummoning() {
     }
 
     // ==========================================================================
-    // 2. Hollowing — DISABLED: caused crash (wrote 0 to wrong field, value was
-    // 244 which suggests offset 0x1AC is not hollowing in this build).
-    // Needs CE re-verification before re-enabling.
+    // 3. Phantom field — NetSessionManager → [+0x20] → +0x1F4
     // ==========================================================================
-
-    // ==========================================================================
-    // 3. Phantom field — Bob Edition CT: NetSessionManager → [+0x20] → +0x1F4
-    //
-    // This is the field the game checks to determine if the local player is a
-    // phantom. Zeroing it makes the game treat the local player as the host
-    // for permission checks (bonfire, NPC, chest, fog wall).
-    // ==========================================================================
-    uintptr_t netSession = resolver.GetNetSessionManager();
+    uint32_t phantomFieldRead = 0xFFFFFFFFu;
+    uintptr_t playerPtrLog = 0;
     if (netSession) {
         __try {
             uintptr_t playerPtr = 0;
             if (Memory::Read<uintptr_t>(netSession + Offsets::NetSession::PlayerPointer, &playerPtr) && playerPtr) {
+                playerPtrLog = playerPtr;
                 uint32_t phantomField = 0;
-                if (Memory::Read<uint32_t>(playerPtr + 0x1F4, &phantomField) && phantomField != 0) {
-                    Memory::Write<uint32_t>(playerPtr + 0x1F4, (uint32_t)0);
-                    LOG_INFO("EnableSummoning: Phantom field zeroed (was %u) via [NSM+0x20]+0x1F4", phantomField);
+                if (Memory::Read<uint32_t>(playerPtr + 0x1F4, &phantomField)) {
+                    phantomFieldRead = phantomField;
+                    if (phantomField != 0) {
+                        Memory::Write<uint32_t>(playerPtr + 0x1F4, (uint32_t)0);
+                        LOG_INFO("EnableSummoning: Phantom field zeroed (was %u) via [NSM+0x20]+0x1F4", phantomField);
+                    }
                 }
             }
         } __except(EXCEPTION_EXECUTE_HANDLER) {}
     }
 
     // ==========================================================================
-    // 4. Session-slot TeamType — DISABLED: value 127 at [NSM+0x20][+0x1E8][slot*8][+0xB0]+0x4D
-    // is not TeamType — wrong pointer chain. Zeroing it corrupted game state → crash.
-    // Needs CE re-verification before re-enabling.
+    // 5. Bonfire access bits — GameManagerImp → [+0xD0] → [+0xB8] → +0x4C8
+    // 4. ChrNetworkPhantomId — GameManagerImp → [+0xD0] → [+0xB0] → +0x3C
     // ==========================================================================
-
-    // ==========================================================================
-    // 5. Bonfire access bits — Bob Edition CT:
-    //    GameManagerImp → [+0xD0] → [+0xB8] → +0x4C8, bits 4+5
-    //
-    // bit 4 = isBonfireStart, bit 5 = isBonfireLoop.
-    // The host bonfire restriction checks phantom count > 0. Separately,
-    // the phantom-side restriction checks these bits. Setting both forces
-    // the game to allow bonfire interaction regardless of session state.
-    // ==========================================================================
+    uint32_t bonfireFlagsRead = 0xFFFFFFFFu;
+    uint8_t chrPhantomIdRead = 0xFF;
+    uintptr_t ptr_d0_log = 0, ptr_b8_log = 0, ptr_b0_log = 0;
     __try {
         uintptr_t ptr_d0 = 0, ptr_b8 = 0;
         if (Memory::Read<uintptr_t>(gmImp + 0xD0, &ptr_d0) && ptr_d0) {
+            ptr_d0_log = ptr_d0;
             if (Memory::Read<uintptr_t>(ptr_d0 + 0xB8, &ptr_b8) && ptr_b8) {
+                ptr_b8_log = ptr_b8;
                 uint32_t flags = 0;
                 if (Memory::Read<uint32_t>(ptr_b8 + 0x4C8, &flags)) {
+                    bonfireFlagsRead = flags;
                     uint32_t newFlags = flags | (1u << 4) | (1u << 5);
                     if (newFlags != flags) {
                         Memory::Write<uint32_t>(ptr_b8 + 0x4C8, newFlags);
@@ -893,24 +914,32 @@ void PlayerSync::EnableSummoning() {
                 }
             }
 
-            // ==========================================================================
-            // 4. ChrNetworkPhantomId — Bob Edition CT:
-            //    GameManagerImp → [+0xD0] → [+0xB0] → +0x3C (byte)
-            //
-            // This byte controls phantom rendering (ghostly white appearance).
-            // 0 = normal player rendering, non-zero = phantom appearance.
-            // Zeroing it makes all players appear as solid/normal.
-            // ==========================================================================
             uintptr_t ptr_b0 = 0;
             if (Memory::Read<uintptr_t>(ptr_d0 + 0xB0, &ptr_b0) && ptr_b0) {
+                ptr_b0_log = ptr_b0;
                 uint8_t phantomId = 0;
-                if (Memory::Read<uint8_t>(ptr_b0 + 0x3C, &phantomId) && phantomId != 0) {
-                    Memory::Write<uint8_t>(ptr_b0 + 0x3C, (uint8_t)0);
-                    LOG_INFO("EnableSummoning: ChrNetworkPhantomId zeroed (was %u) — solid appearance", phantomId);
+                if (Memory::Read<uint8_t>(ptr_b0 + 0x3C, &phantomId)) {
+                    chrPhantomIdRead = phantomId;
+                    if (phantomId != 0) {
+                        Memory::Write<uint8_t>(ptr_b0 + 0x3C, (uint8_t)0);
+                        LOG_INFO("EnableSummoning: ChrNetworkPhantomId zeroed (was %u) — solid appearance", phantomId);
+                    }
                 }
             }
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
+
+    if (doDump) {
+        LOG_INFO("[ENSUM] state teamType=%u@0x%llX phantomField=%u@0x%llX bonfireBits=0x%X chrPhantomId=%u "
+                 "ptrs(d0=0x%llX b8=0x%llX b0=0x%llX playerPtr=0x%llX)",
+                 (unsigned)teamTypeVal, (unsigned long long)s_teamTypeAddr,
+                 (unsigned)phantomFieldRead, (unsigned long long)playerPtrLog,
+                 (unsigned)bonfireFlagsRead, (unsigned)chrPhantomIdRead,
+                 (unsigned long long)ptr_d0_log,
+                 (unsigned long long)ptr_b8_log,
+                 (unsigned long long)ptr_b0_log,
+                 (unsigned long long)playerPtrLog);
+    }
 }
 
 std::string PlayerSync::GetLocalCharacterName() {

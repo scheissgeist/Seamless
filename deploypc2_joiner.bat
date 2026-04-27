@@ -7,15 +7,16 @@ REM will fail. Close DS2 on PC2 first (or use launchpc2.bat / killpc2.bat).
 REM
 REM Output is tee'd to deploypc2_joiner_out.txt for post-hoc inspection.
 
-setlocal
+REM No setlocal — see deploylocal_host.bat. Cmd parser bugs out re-loading
+REM local.env.bat under nested setlocal due to \\ in PC2_GAME_SHARE.
 set "ROOT=%~dp0"
-set "LOCAL_ENV=%ROOT%local.env.bat"
 
-if not exist "%LOCAL_ENV%" (
-    echo [deploypc2_joiner] Missing local.env.bat. Copy local.env.example.bat and fill it in.
-    exit /b 1
-)
-call "%LOCAL_ENV%"
+if not defined PC2_GAME_SHARE call "%ROOT%local.env.bat"
+
+if defined PC2_GAME_SHARE goto env_ok
+echo [deploypc2_joiner] Missing local.env.bat. Copy local.env.example.bat and fill it in.
+exit /b 1
+:env_ok
 
 set "SRC=%ROOT%dist\joiner"
 set "LOG=%ROOT%deploypc2_joiner_out.txt"
