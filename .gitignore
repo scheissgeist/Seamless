@@ -22,6 +22,7 @@ nul
 
 # Logs
 *.log
+deploy*_out.txt
 
 # Dist/Release binaries (source only in git)
 dist/*.exe

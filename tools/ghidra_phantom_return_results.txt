@@ -1,0 +1,252 @@
+======================================================================
+DS2 SotFS - Boss-Kill Phantom Return Patch Site Finder
+Base: 140000000
+======================================================================
+
+### 1. Confirm known functions ###
+  dispatcher (FUN_14044ef30): FUN_14044ef30 @ 14044ef30 (+0x44EF30)  body bytes=121
+  creator    (FUN_140191bb0): FUN_140191bb0 @ 140191bb0 (+0x191BB0)  body bytes=527
+  constructor(FUN_14018d660): FUN_14018d660 @ 14018d660 (+0x18D660)  body bytes=48
+  patch target bytes at +0x44ef7b: e8 30 2c d4 ff
+  -> matches expected unpatched CALL
+
+### 2. Callers of FUN_140191bb0 (creator) ###
+  Total callers: 1
+    CALL at 14044ef7b (+0x44EF7B) from FUN_14044ef30 @ +0x44EF30
+
+### 3. Callers of FUN_14018d660 (constructor) ###
+  Total callers: 1
+    CALL at 140191c34 (+0x191C34) from FUN_140191bb0 @ +0x191BB0
+
+### 4. xrefs to EventPhantomReturn RTTI (+0x156A7D4) ###
+  total xrefs: 0
+
+  Also scanning RTTI region 0x156A7C0..0x156A800 for vtable refs:
+    +0x156A7C0 has 2 xrefs
+      from 1412b70f4 in (no func) [DATA]
+      from 1412b7138 in (no func) [DATA]
+    +0x156A7F0 has 2 xrefs
+      from 1412b716c in (no func) [DATA]
+      from 1412b71c8 in (no func) [DATA]
+
+### 5. FUN_140191bb0 (creator) full disassembly ###
+  total instructions: 142
+  body size: 527 bytes
+    140191bb0 (+0x191BB0) PUSH RBX
+    140191bb2 (+0x191BB2) PUSH RBP
+    140191bb3 (+0x191BB3) PUSH RSI
+    140191bb4 (+0x191BB4) SUB RSP,0x40
+    140191bb8 (+0x191BB8) MOV RAX,qword ptr [0x1416148f0]
+    140191bbf (+0x191BBF) MOV RSI,RCX
+    140191bc2 (+0x191BC2) XOR BL,BL
+    140191bc4 (+0x191BC4) MOV RCX,qword ptr [RAX + 0xd0]
+    140191bcb (+0x191BCB) TEST RCX,RCX
+    140191bce (+0x191BCE) JZ 0x140191bd8
+    140191bd0 (+0x191BD0) CALL 0x14016f700
+    140191bd5 (+0x191BD5) MOVZX EBX,AL
+    140191bd8 (+0x191BD8) MOV R8,qword ptr [RSI + 0x8]
+    140191bdc (+0x191BDC) MOV EDX,0x8
+    140191be1 (+0x191BE1) MOV ECX,0xe8
+    140191be6 (+0x191BE6) CALL 0x140833320
+    140191beb (+0x191BEB) XOR EBP,EBP
+    140191bed (+0x191BED) TEST RAX,RAX
+    140191bf0 (+0x191BF0) JZ 0x140191bff
+    140191bf2 (+0x191BF2) MOVZX EDX,BL
+    140191bf5 (+0x191BF5) MOV RCX,RAX
+    140191bf8 (+0x191BF8) CALL 0x14018f3a0
+    140191bfd (+0x191BFD) JMP 0x140191c02
+    140191bff (+0x191BFF) MOV RAX,RBP
+    140191c02 (+0x191C02) MOV R8,qword ptr [RSI + 0x8]
+    140191c06 (+0x191C06) MOV EDX,0x8
+    140191c0b (+0x191C0B) MOV ECX,0x500
+    140191c10 (+0x191C10) MOV qword ptr [RSI + 0x10],RAX
+    140191c14 (+0x191C14) CALL 0x140833320
+    140191c19 (+0x191C19) TEST RAX,RAX
+    140191c1c (+0x191C1C) JZ 0x140191c3b
+    140191c1e (+0x191C1E) MOVZX ECX,BL
+    140191c21 (+0x191C21) CMP BL,0x14
+    140191c24 (+0x191C24) JC 0x140191c28
+    140191c26 (+0x191C26) MOV ECX,EBP
+    140191c28 (+0x191C28) MOV byte ptr [RSP + 0x60],CL
+    140191c2c (+0x191C2C) LEA RDX,[RSP + 0x60]
+    140191c31 (+0x191C31) MOV RCX,RAX
+    140191c34 (+0x191C34) CALL 0x14018d660
+    140191c39 (+0x191C39) JMP 0x140191c3e
+    140191c3b (+0x191C3B) MOV RAX,RBP
+    140191c3e (+0x191C3E) MOV qword ptr [RSI + 0x18],RAX
+    140191c42 (+0x191C42) MOV RAX,qword ptr [0x1416148f0]
+    140191c49 (+0x191C49) MOV RCX,qword ptr [RAX + 0x22f0]
+    140191c50 (+0x191C50) TEST RCX,RCX
+    140191c53 (+0x191C53) JZ 0x140191c5d
+    140191c55 (+0x191C55) MOV RDX,RSI
+    140191c58 (+0x191C58) CALL 0x140512fe0
+    140191c5d (+0x191C5D) MOV qword ptr [RSP + 0x68],RDI
+    140191c62 (+0x191C62) MOV qword ptr [RSP + 0x70],R14
+    140191c67 (+0x191C67) CMP qword ptr [RSI + 0x10],RBP
+    140191c6b (+0x191C6B) JZ 0x140191cf7
+    140191c71 (+0x191C71) MOV RDI,qword ptr [RSI + 0x30]
+    140191c75 (+0x191C75) MOV RBX,qword ptr [RSI + 0x28]
+    140191c79 (+0x191C79) CMP RBX,RDI
+    140191c7c (+0x191C7C) JZ 0x140191c95
+    140191c7e (+0x191C7E) NOP
+    140191c80 (+0x191C80) MOV RCX,qword ptr [RSI + 0x10]
+    140191c84 (+0x191C84) MOV RDX,RBX
+    140191c87 (+0x191C87) CALL 0x140190410
+    140191c8c (+0x191C8C) ADD RBX,0x18
+    140191c90 (+0x191C90) CMP RBX,RDI
+    140191c93 (+0x191C93) JNZ 0x140191c80
+    140191c95 (+0x191C95) MOV RAX,qword ptr [RSI + 0x28]
+    140191c99 (+0x191C99) MOV RBX,qword ptr [RSI + 0x40]
+    140191c9d (+0x191C9D) LEA RDX,[RSP + 0x60]
+    140191ca2 (+0x191CA2) MOV qword ptr [RSI + 0x30],RAX
+    140191ca6 (+0x191CA6) MOV RAX,qword ptr [RBX]
+    140191ca9 (+0x191CA9) XOR R8D,R8D
+    140191cac (+0x191CAC) MOV RCX,RBX
+    140191caf (+0x191CAF) CALL qword ptr [RAX + 0x18]
+    140191cb2 (+0x191CB2) MOV ECX,dword ptr [RAX]
+    140191cb4 (+0x191CB4) SHR ECX,0x5
+    140191cb7 (+0x191CB7) TEST CL,0x1
+    140191cba (+0x191CBA) JZ 0x140191d99
+    140191cc0 (+0x191CC0) LEA RDX,[RSI + 0x28]
+    140191cc4 (+0x191CC4) LEA RCX,[RSP + 0x20]
+    140191cc9 (+0x191CC9) MOV qword ptr [RSP + 0x20],RBP
+    140191cce (+0x191CCE) MOV qword ptr [RSP + 0x28],RBP
+    140191cd3 (+0x191CD3) MOV qword ptr [RSP + 0x30],RBP
+    140191cd8 (+0x191CD8) MOV qword ptr [RSP + 0x38],RBX
+    140191cdd (+0x191CDD) CALL 0x140192ad0
+    140191ce2 (+0x191CE2) MOV RDX,qword ptr [RSP + 0x20]
+    140191ce7 (+0x191CE7) TEST RDX,RDX
+    140191cea (+0x191CEA) JZ 0x140191cf7
+    140191cec (+0x191CEC) MOV RCX,qword ptr [RSP + 0x38]
+    140191cf1 (+0x191CF1) MOV RAX,qword ptr [RCX]
+    140191cf4 (+0x191CF4) CALL qword ptr [RAX + 0x68]
+    140191cf7 (+0x191CF7) CMP qword ptr [RSI + 0x18],RBP
+    140191cfb (+0x191CFB) JZ 0x140191d83
+    140191d01 (+0x191D01) MOV RDI,qword ptr [RSI + 0x50]
+    140191d05 (+0x191D05) MOV RBX,qword ptr [RSI + 0x48]
+    140191d09 (+0x191D09) CMP RBX,RDI
+    140191d0c (+0x191D0C) JZ 0x140191d25
+    140191d0e (+0x191D0E) NOP
+    140191d10 (+0x191D10) MOV RCX,qword ptr [RSI + 0x18]
+    140191d14 (+0x191D14) MOV RDX,RBX
+    140191d17 (+0x191D17) CALL 0x14018dea0
+    140191d1c (+0x191D1C) ADD RBX,0x18
+    140191d20 (+0x191D20) CMP RBX,RDI
+    140191d23 (+0x191D23) JNZ 0x140191d10
+    140191d25 (+0x191D25) MOV RAX,qword ptr [RSI + 0x48]
+    140191d29 (+0x191D29) MOV RBX,qword ptr [RSI + 0x60]
+    140191d2d (+0x191D2D) LEA RDX,[RSP + 0x60]
+    140191d32 (+0x191D32) MOV qword ptr [RSI + 0x50],RAX
+    140191d36 (+0x191D36) MOV RAX,qword ptr [RBX]
+    140191d39 (+0x191D39) XOR R8D,R8D
+    140191d3c (+0x191D3C) MOV RCX,RBX
+    140191d3f (+0x191D3F) CALL qword ptr [RAX + 0x18]
+    140191d42 (+0x191D42) MOV ECX,dword ptr [RAX]
+    140191d44 (+0x191D44) SHR ECX,0x5
+    140191d47 (+0x191D47) TEST CL,0x1
+    140191d4a (+0x191D4A) JZ 0x140191dad
+    140191d4c (+0x191D4C) LEA RDX,[RSI + 0x48]
+    140191d50 (+0x191D50) LEA RCX,[RSP + 0x20]
+    140191d55 (+0x191D55) MOV qword ptr [RSP + 0x20],RBP
+    140191d5a (+0x191D5A) MOV qword ptr [RSP + 0x28],RBP
+    140191d5f (+0x191D5F) MOV qword ptr [RSP + 0x30],RBP
+    140191d64 (+0x191D64) MOV qword ptr [RSP + 0x38],RBX
+    140191d69 (+0x191D69) CALL 0x140192ad0
+    140191d6e (+0x191D6E) MOV RDX,qword ptr [RSP + 0x20]
+    140191d73 (+0x191D73) TEST RDX,RDX
+    140191d76 (+0x191D76) JZ 0x140191d83
+    140191d78 (+0x191D78) MOV RCX,qword ptr [RSP + 0x38]
+    140191d7d (+0x191D7D) MOV RAX,qword ptr [RCX]
+    140191d80 (+0x191D80) CALL qword ptr [RAX + 0x68]
+    140191d83 (+0x191D83) MOV R14,qword ptr [RSP + 0x70]
+    140191d88 (+0x191D88) MOV RDI,qword ptr [RSP + 0x68]
+    140191d8d (+0x191D8D) MOV byte ptr [RSI + 0x24],0x1
+    140191d91 (+0x191D91) ADD RSP,0x40
+    140191d95 (+0x191D95) POP RSI
+    140191d96 (+0x191D96) POP RBP
+    140191d97 (+0x191D97) POP RBX
+    140191d98 (+0x191D98) RET
+    140191d99 (+0x191D99) LEA R8,[0x141138600]
+    140191da0 (+0x191DA0) MOV EDX,0x3e
+    140191da5 (+0x191DA5) XOR ECX,ECX
+    140191da7 (+0x191DA7) CALL 0x140832cb0
+    140191dad (+0x191DAD) LEA R8,[0x141138600]
+    140191db4 (+0x191DB4) MOV EDX,0x3e
+    140191db9 (+0x191DB9) XOR ECX,ECX
+    140191dbb (+0x191DBB) CALL 0x140832cb0
+
+### 6. FUN_14044ef30 (dispatcher) call sites ###
+  body size: 121 bytes
+  total CALL instructions: 9
+    CALL at 14044ef45 (+0x44EF45) -> 14047d2d0 (+0x47D2D0) FUN_14047d2d0
+    CALL at 14044ef4e (+0x44EF4E) -> 140199740 (+0x199740) FUN_140199740
+    CALL at 14044ef57 (+0x44EF57) -> 14017e690 (+0x17E690) FUN_14017e690
+    CALL at 14044ef60 (+0x44EF60) -> 140182f50 (+0x182F50) FUN_140182f50
+    CALL at 14044ef69 (+0x44EF69) -> 140189960 (+0x189960) FUN_140189960
+    CALL at 14044ef72 (+0x44EF72) -> 1401847e0 (+0x1847E0) thunk_FUN_140184d10
+    CALL at 14044ef7b (+0x44EF7B) -> 140191bb0 (+0x191BB0) FUN_140191bb0  <-- CURRENT NOP
+    CALL at 14044ef87 (+0x44EF87) -> 140184e80 (+0x184E80) FUN_140184e80
+    CALL at 14044ef93 (+0x44EF93) -> 1401812f0 (+0x1812F0) FUN_1401812f0
+
+### 7. Disassembly window around exe+0x44ef7b ###
+    14044ef30 (+0x44EF30) PUSH RBX
+    14044ef32 (+0x44EF32) SUB RSP,0x20
+    14044ef36 (+0x44EF36) MOV RAX,qword ptr [RCX + 0x10]
+    14044ef3a (+0x44EF3A) MOV RBX,RCX
+    14044ef3d (+0x44EF3D) MOV byte ptr [RAX + 0x21],0x1
+    14044ef41 (+0x44EF41) MOV RCX,qword ptr [RCX + 0x40]
+    14044ef45 (+0x44EF45) CALL 0x14047d2d0
+    14044ef4a (+0x44EF4A) MOV RCX,qword ptr [RBX + 0x50]
+    14044ef4e (+0x44EF4E) CALL 0x140199740
+    14044ef53 (+0x44EF53) MOV RCX,qword ptr [RBX + 0x58]
+    14044ef57 (+0x44EF57) CALL 0x14017e690
+    14044ef5c (+0x44EF5C) MOV RCX,qword ptr [RBX + 0x60]
+    14044ef60 (+0x44EF60) CALL 0x140182f50
+    14044ef65 (+0x44EF65) MOV RCX,qword ptr [RBX + 0x68]
+    14044ef69 (+0x44EF69) CALL 0x140189960
+    14044ef6e (+0x44EF6E) MOV RCX,qword ptr [RBX + 0x70]
+    14044ef72 (+0x44EF72) CALL 0x1401847e0
+    14044ef77 (+0x44EF77) MOV RCX,qword ptr [RBX + 0x78]
+    14044ef7b (+0x44EF7B) CALL 0x140191bb0  <-- NOP TARGET
+    14044ef80 (+0x44EF80) MOV RCX,qword ptr [RBX + 0x80]
+    14044ef87 (+0x44EF87) CALL 0x140184e80
+    14044ef8c (+0x44EF8C) MOV RCX,qword ptr [RBX + 0x88]
+    14044ef93 (+0x44EF93) CALL 0x1401812f0
+    14044ef98 (+0x44EF98) MOV RCX,qword ptr [RBX + 0xb8]
+    14044ef9f (+0x44EF9F) ADD RSP,0x20
+    14044efa3 (+0x44EFA3) POP RBX
+    14044efa4 (+0x44EFA4) JMP 0x1401888b0
+  (window contained 27 instructions)
+
+### 8. Boss-kill discriminator strings ###
+
+  'BossDead': 2 hits
+    1410c730b (+0x10C730B)
+    14156cf9d (+0x156CF9D)
+
+  'BossKill': 1 hits
+    141584d72 (+0x1584D72)
+
+  'EventBossBattle': 1 hits
+    14156a344 (+0x156A344)
+
+  'EventPhantomReturn': 1 hits
+    14156a7d4 (+0x156A7D4)
+
+  'RequestNotifyKillEnemy': 6 hits
+    14120d404 (+0x120D404)
+    14120d43c (+0x120D43C)
+    14120d46c (+0x120D46C)
+    1415905b4 (+0x15905B4)
+    141590604 (+0x1590604)
+
+  'NotifyKillEnemy': 6 hits
+    14120d40b (+0x120D40B)
+    14120d443 (+0x120D443)
+    14120d473 (+0x120D473)
+    1415905bb (+0x15905BB)
+    14159060b (+0x159060B)
+
+======================================================================
+Done. Read the output and pick a patch strategy.
+======================================================================
