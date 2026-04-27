@@ -1,25 +1,27 @@
 @echo off
-REM Deploy the joiner payload to Batcomputer's DS2 Game folder.
-REM Uses the Marvel-method (net use Z:) over SMB.
+REM Deploy the joiner payload to PC2's DS2 Game folder via SMB.
+REM Reads PC2_GAME_SHARE / PC2_USER / PC2_PASS from local.env.bat.
 REM
-REM Requires Batcomputer to have the DS2 Game folder shared as
-REM   \\Batcomputer\Dark Souls II Scholar of the First Sin
-REM with user Batman / S0mbrer0 having write access.
+REM If DS2 is running on PC2, dinput8.dll will be locked and the copy
+REM will fail. Close DS2 on PC2 first (or use launchpc2.bat / killpc2.bat).
 REM
-REM If DS2 is running on Batcomputer, dinput8.dll will be locked and
-REM the copy will fail. Close DS2 on Batcomputer first.
-REM
-REM Output is tee'd to deploypc2_joiner_out.txt so you can inspect
-REM what happened after the fact.
+REM Output is tee'd to deploypc2_joiner_out.txt for post-hoc inspection.
 
-set "PC2_SHARE=\\BATCOMPUTER\Dark Souls II Scholar of the First Sin\Game"
-set "PC2_USER=Batman"
-set "PC2_PASS=S0mbrer0"
-set "SRC=%~dp0dist\joiner"
-set "LOG=%~dp0deploypc2_joiner_out.txt"
+setlocal
+set "ROOT=%~dp0"
+set "LOCAL_ENV=%ROOT%local.env.bat"
+
+if not exist "%LOCAL_ENV%" (
+    echo [deploypc2_joiner] Missing local.env.bat. Copy local.env.example.bat and fill it in.
+    exit /b 1
+)
+call "%LOCAL_ENV%"
+
+set "SRC=%ROOT%dist\joiner"
+set "LOG=%ROOT%deploypc2_joiner_out.txt"
 
 echo ================================================ > "%LOG%"
-echo DS2 Seamless Co-op - Deploy to Batcomputer (JOINER) >> "%LOG%"
+echo DS2 Seamless Co-op - Deploy to PC2 (JOINER) >> "%LOG%"
 echo %DATE% %TIME% >> "%LOG%"
 echo ================================================ >> "%LOG%"
 
@@ -33,10 +35,10 @@ for %%F in (dinput8.dll ds2_seamless_coop.ini ds2_server_public.key JoinGame.bat
 )
 
 REM --- Mount ---
-net use Z: "%PC2_SHARE%" /user:%PC2_USER% %PC2_PASS% /persistent:no >> "%LOG%" 2>&1
+net use Z: "%PC2_GAME_SHARE%" /user:%PC2_USER% %PC2_PASS% /persistent:no >> "%LOG%" 2>&1
 echo net use result: %ERRORLEVEL% >> "%LOG%"
 if %ERRORLEVEL% NEQ 0 (
-    echo Mount failed. Is Batcomputer awake and sharing that folder? >> "%LOG%"
+    echo Mount failed. Is PC2 awake and sharing that folder? >> "%LOG%"
     type "%LOG%"
     exit /b 1
 )
@@ -64,6 +66,6 @@ if "%R1%%R2%%R3%%R4%"=="0000" (
     exit /b 0
 ) else (
     echo.
-    echo PC2 joiner deploy FAILED. Is DS2 running on Batcomputer?
+    echo PC2 joiner deploy FAILED. Is DS2 running on PC2?
     exit /b 1
 )

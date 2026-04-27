@@ -43,7 +43,7 @@
 ### Batcomputer deploy pipeline
 Sean has a second machine (`BATCOMPUTER`) and asked to use the `E:\Marvel` method (SMB net-use copy) to push updated files over the LAN for testing.
 
-- Read `E:\Marvel\mappc2.bat`, `copytopc2.bat`, `deploypc2.bat`, `tmp_deploy.bat` to understand the pattern: mount target game folder via `net use Z: \\Batcomputer\<share> /user:Batman S0mbrer0`, copy, unmount.
+- Read `E:\Marvel\mappc2.bat`, `copytopc2.bat`, `deploypc2.bat`, `tmp_deploy.bat` to understand the pattern: mount target game folder via `net use Z: \\<host>\<share> /user:<user> <pass>`, copy, unmount.
 - Wrote [mappc2.bat](e:\Seamless\mappc2.bat) — bare mount-and-list for verifying credentials work.
 - Wrote [deploypc2_joiner.bat](e:\Seamless\deploypc2_joiner.bat) — full joiner-payload deploy (dll + ini + key + bat), validates source files exist locally first, checks all 4 copy return codes individually, tees log to `deploypc2_joiner_out.txt`, unmounts on every path.
 - Wrote [tmp_probe.bat](e:\Seamless\tmp_probe.bat), [tmp_probe2.bat](e:\Seamless\tmp_probe2.bat), [tmp_probe3.bat](e:\Seamless\tmp_probe3.bat) — diagnostic scripts as we debugged the SMB permission issue.
@@ -93,7 +93,7 @@ After the disconnect+reconnect, `deploypc2_joiner.bat` completed with all 4 file
 - **Didn't suggest `icacls` output from Batcomputer's local filesystem until probe #2.** The first few probes were all client-side reads, which show what the cached SMB session thinks — not ground truth on the NTFS side.
 
 ### Key findings
-- The Marvel pattern is clean: `\\Batcomputer\<share> /user:Batman S0mbrer0`. Keep it.
+- The Marvel pattern is clean: `\\<host>\<share> /user:<user> <pass>`, with creds sourced from gitignored `local.env.bat`. Keep it.
 - When SMB writes fail after a server-side permission change, the first thing to try is `net use * /delete /y` to force a fresh auth exchange. The cached session holds the old denied state across permission edits.
 - Batcomputer's Steam install path is the same as this machine: `C:\Program Files (x86)\Steam\steamapps\common\Dark Souls II Scholar of the First Sin\Game`. That means `JoinGame.bat` scripts that auto-detect the path should work without modification.
 - The share on Batcomputer is on the parent folder (`Dark Souls II Scholar of the First Sin`), not the `Game` subfolder. Scripts mount `\\BATCOMPUTER\Dark Souls II Scholar of the First Sin\Game` — subpath addressing works through the share fine.

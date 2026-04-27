@@ -34,9 +34,10 @@ Release/*.dll
 *.zip
 third_party/ds3os
 
-# Secrets — NEVER commit private keys
+# Secrets — NEVER commit private keys or local-env credentials
 private.key
 *.pem
+local.env.bat
 
 # Server runtime data
 *.sqlite
