@@ -168,15 +168,32 @@ Overlay& Overlay::GetInstance() {
 
 // Tiny persistent store for the last IP the user joined to. Saves trips
 // through the OSK every reconnect during testing.
-static const char* kLastIpFile = "last_join_ip.txt";
+//
+// File lives next to the DLL. Using a relative path here would write to
+// the process CWD, which is C:\Program Files (x86)\Steam when Steam URI
+// launches DS2 — protected directory, fopen would fail silently.
+static std::string GetLastIpPath() {
+    HMODULE hSelf = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCSTR)&GetLastIpPath, &hSelf);
+    char buf[MAX_PATH] = {0};
+    DWORD n = GetModuleFileNameA(hSelf, buf, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return "last_join_ip.txt"; // best-effort fallback
+    std::string path(buf);
+    size_t slash = path.find_last_of("\\/");
+    if (slash != std::string::npos) path.resize(slash + 1);
+    path += "last_join_ip.txt";
+    return path;
+}
 
 static void LoadLastJoinIP(char* dst, size_t dstSize) {
     if (!dst || dstSize == 0) return;
     dst[0] = '\0';
+    std::string p = GetLastIpPath();
     FILE* f = nullptr;
-    if (fopen_s(&f, kLastIpFile, "r") != 0 || !f) return;
+    if (fopen_s(&f, p.c_str(), "r") != 0 || !f) return;
     if (fgets(dst, (int)dstSize, f)) {
-        // Strip trailing newline / whitespace
         size_t n = strlen(dst);
         while (n > 0 && (dst[n - 1] == '\n' || dst[n - 1] == '\r' ||
                          dst[n - 1] == ' '  || dst[n - 1] == '\t')) {
@@ -188,10 +205,15 @@ static void LoadLastJoinIP(char* dst, size_t dstSize) {
 
 static void SaveLastJoinIP(const char* ip) {
     if (!ip || !ip[0]) return;
+    std::string p = GetLastIpPath();
     FILE* f = nullptr;
-    if (fopen_s(&f, kLastIpFile, "w") != 0 || !f) return;
+    if (fopen_s(&f, p.c_str(), "w") != 0 || !f) {
+        LOG_WARNING("SaveLastJoinIP: fopen failed for '%s'", p.c_str());
+        return;
+    }
     fputs(ip, f);
     fclose(f);
+    LOG_INFO("SaveLastJoinIP: wrote '%s' to %s", ip, p.c_str());
 }
 
 void Overlay::Initialize() {
@@ -199,8 +221,9 @@ void Overlay::Initialize() {
     // Actual ImGui init happens in renderer.cpp when Present is first called
     m_initialized = true;
     LoadLastJoinIP(m_inputIP, sizeof(m_inputIP));
-    LOG_INFO("Overlay initialized (last_join_ip='%s')",
-             m_inputIP[0] ? m_inputIP : "<none>");
+    LOG_INFO("Overlay initialized (last_join_ip='%s', path='%s')",
+             m_inputIP[0] ? m_inputIP : "<none>",
+             GetLastIpPath().c_str());
 }
 
 void Overlay::Shutdown() {
