@@ -238,14 +238,40 @@ Alternatively, use the existing protobuf hook to log the exact message sequence 
 - [x] TeamType patch (scan for 513, write 0)
 - [x] Phantom field zeroing (NSM+0x20+0x1F4)
 - [x] ChrNetworkPhantomId zeroing (solid appearance)
-- [x] Bonfire access bits
+- [x] Bonfire access bits at GMI+0xD0+0xB8+0x4C8 (bits 4+5)
+- [x] Per-slot phantom-type bytes (CharacterManager+0x7B0+0xD8+0x100/118/130/148) — NEW Apr 27
 - [x] Outgoing messages NOT blocked (learned from 2026-04-02 bug)
 
 ### Gaps / Investigation Needed
-- [ ] **Boss defeat game state hook** -- `game_state_hooks.cpp` has placeholder, no AOB pattern yet. Need Ghidra to find the boss-death handler function
-- [ ] **`PlayerStatus_Phantom_leave_at`** -- the server-side player status contains a `phantom_leave_at` datetime field. If the server uses this to schedule phantom removal, it may need to be cleared or set to a far-future date in outgoing RequestUpdatePlayerStatus messages
-- [ ] **Area transition handling** -- boss kill triggers area transition which may have separate logic beyond the protobuf messages
-- [ ] **Fog wall removal** -- Enhanced Multiplayer mod removes fog walls but the technical method (binary patch vs memory write) is unknown
+
+**BONFIRE REST (5th gate — not yet found):**
+- All 5 patches above confirmed writing, bonfire rest still blocked on joiner (PC2)
+- Bonfire rest trigger function is at `DarkSoulsII.exe+0x17DC40` (Bob Edition CT "Rest at Majula Bonfire.cea")
+- Gate is in the CALLER of that function — need hardware breakpoint at +0x17DC40, attempt rest, walk backwards to find the conditional
+- Hypothesis: phantom count field near NSM+0x1E8 (PhantomData array) — CE scan for int that goes 0→1 on summon, 1→0 on unsummon
+- Known fact (Apr 1): "bonfire check is 'are there ANY phantoms in the world'" — this is a host-world check, not just "am I a phantom"
+
+**FOG WALLS:**
+- No protobuf at all — purely client-side ESD state + EventManager flags
+- Bob Edition CT has specific fog wall offsets under World Flags/Fog Walls/ — e.g. Cardinal Tower #1 = EventManager leaf+0xA13 bit 4
+- EventManager chain: GMI → +0x70 → EventManager; flag table at EventManager+0x58+0x20 (BonfireLevels variant) or EventManager+0x20
+- Fog wall sync = mirror EventManager flag writes host→joiner via our own packet channel
+- Enhanced Multiplayer mod removes fog walls but is closed-source; likely patches param/ESD conditions
+
+**ENEMY/WORLD SYNC:**
+- `RequestNotifyKillEnemy` is batched telemetry only (server logs counter, forwards nothing to other clients)
+- Per-entity state (HP, death, AI) is engine P2P through CharacterManager/NetSessionManager — NOT in Frpg2 protobuf
+- No bulk world-snapshot message exists in the proto
+
+**DOOR/CHEST/ITEM/NPC INTERACTIONS:**
+- No protobuf for any of these — world state is EventManager table entries (bytes/bits at known offsets)
+- Specific offsets in Bob Edition CT under World Flags/: doors, bonfire levels, NPC dead flags, fog walls
+- Sync strategy: hook host-side EventManager writes, mirror the flag address+value to joiner via our P2P channel
+- `RequestNotifyRingBell` (opcode 0x03C9) exists for Belfry bells — only world-event proto message found
+
+**OTHER GAPS:**
+- [ ] **`PlayerStatus_Phantom_leave_at`** -- server-side datetime may schedule phantom removal; may need to be cleared in outgoing RequestUpdatePlayerStatus
+- [ ] **Area transition handling** -- boss kill may have separate area-transition logic beyond protobuf blocks
 
 ---
 
