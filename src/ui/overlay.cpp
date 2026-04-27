@@ -166,11 +166,41 @@ Overlay& Overlay::GetInstance() {
     return instance;
 }
 
+// Tiny persistent store for the last IP the user joined to. Saves trips
+// through the OSK every reconnect during testing.
+static const char* kLastIpFile = "last_join_ip.txt";
+
+static void LoadLastJoinIP(char* dst, size_t dstSize) {
+    if (!dst || dstSize == 0) return;
+    dst[0] = '\0';
+    FILE* f = nullptr;
+    if (fopen_s(&f, kLastIpFile, "r") != 0 || !f) return;
+    if (fgets(dst, (int)dstSize, f)) {
+        // Strip trailing newline / whitespace
+        size_t n = strlen(dst);
+        while (n > 0 && (dst[n - 1] == '\n' || dst[n - 1] == '\r' ||
+                         dst[n - 1] == ' '  || dst[n - 1] == '\t')) {
+            dst[--n] = '\0';
+        }
+    }
+    fclose(f);
+}
+
+static void SaveLastJoinIP(const char* ip) {
+    if (!ip || !ip[0]) return;
+    FILE* f = nullptr;
+    if (fopen_s(&f, kLastIpFile, "w") != 0 || !f) return;
+    fputs(ip, f);
+    fclose(f);
+}
+
 void Overlay::Initialize() {
     if (m_initialized) return;
     // Actual ImGui init happens in renderer.cpp when Present is first called
     m_initialized = true;
-    LOG_INFO("Overlay initialized");
+    LoadLastJoinIP(m_inputIP, sizeof(m_inputIP));
+    LOG_INFO("Overlay initialized (last_join_ip='%s')",
+             m_inputIP[0] ? m_inputIP : "<none>");
 }
 
 void Overlay::Shutdown() {
@@ -328,7 +358,11 @@ void Overlay::RenderMainMenu() {
         if (ImGui::Button("Join Session", ImVec2(-1, 0))) {
             m_currentState = MenuState::Join;
             m_inputPassword[0] = '\0';
-            m_inputIP[0] = '\0';
+            // Keep m_inputIP — pre-populated with last-joined IP at startup,
+            // and we want the user to see/reuse it on every Join click.
+            if (m_inputIP[0] == '\0') {
+                LoadLastJoinIP(m_inputIP, sizeof(m_inputIP));
+            }
         }
     }
 
@@ -463,22 +497,23 @@ void Overlay::RenderJoinMenu() {
 
     ImGui::Spacing();
 
-    bool canJoin = strlen(m_inputIP) > 0 && strlen(m_inputPassword) > 0;
+    bool canJoin = strlen(m_inputIP) > 0;
 
     if (!canJoin) {
-        ImGui::TextDisabled("Fill in IP and password to continue.");
+        ImGui::TextDisabled("Enter an IP to continue.");
         ImGui::Spacing();
     }
 
     ImGui::BeginDisabled(!canJoin);
     if (ImGui::Button("Connect", ImVec2(-1, 0))) {
+        SaveLastJoinIP(m_inputIP);
         auto& sessionMgr = SessionManager::GetInstance();
         if (sessionMgr.JoinSession(m_inputIP, m_inputPassword)) {
             // Seamless mode activates automatically when host confirms the handshake
             ShowNotification("Connecting... waiting for host response.", 5.0f);
             m_currentState = MenuState::Main;
         } else {
-            ShowNotification("Connection failed. Check IP/password.", 4.0f);
+            ShowNotification("Connection failed. Check IP.", 4.0f);
         }
     }
     ImGui::EndDisabled();
