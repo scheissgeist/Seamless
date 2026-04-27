@@ -5,6 +5,7 @@ Dim fso
 Dim gameDir
 Dim launchSentinel
 Dim killSentinel
+Dim agentKillSentinel
 Dim joinScript
 Dim logPath
 Dim exePath
@@ -16,6 +17,7 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 gameDir = fso.GetParentFolderName(WScript.ScriptFullName)
 launchSentinel = fso.BuildPath(gameDir, "ds2.launch")
 killSentinel = fso.BuildPath(gameDir, "ds2.kill")
+agentKillSentinel = fso.BuildPath(gameDir, "agent.kill")
 joinScript = fso.BuildPath(gameDir, "JoinGame.bat")
 logPath = fso.BuildPath(gameDir, "remote_agent.log")
 exePath = fso.BuildPath(gameDir, "DarkSoulsII.exe")
@@ -30,8 +32,21 @@ WriteAgentLog "agent start gameDir=" & gameDir
 Do
   HandleLaunch ConsumeSentinel(launchSentinel)
   HandleKill ConsumeSentinel(killSentinel)
+  HandleAgentKill ConsumeSentinel(agentKillSentinel)
   WScript.Sleep 250
 Loop
+
+Sub HandleAgentKill(ByVal stamp)
+  If Not IsDate(stamp) Then
+    Exit Sub
+  End If
+  If CDate(stamp) <= startedAt Then
+    WriteAgentLog "ignore stale agent.kill sentinel"
+    Exit Sub
+  End If
+  WriteAgentLog "agent.kill received, exiting"
+  WScript.Quit 0
+End Sub
 
 Sub HandleLaunch(ByVal stamp)
   If Not IsDate(stamp) Then
@@ -46,15 +61,12 @@ Sub HandleLaunch(ByVal stamp)
     Exit Sub
   End If
   shell.CurrentDirectory = gameDir
-  If fso.FileExists(joinScript) Then
-    shell.Run "cmd.exe /c """ & joinScript & """", 0, False
-    WriteAgentLog "launch via JoinGame.bat"
-  ElseIf fso.FileExists(exePath) Then
-    shell.Run """" & exePath & """", 1, False
-    WriteAgentLog "launch via DarkSoulsII.exe (no JoinGame.bat present)"
-  Else
-    WriteAgentLog "launch failed: neither JoinGame.bat nor DarkSoulsII.exe at " & gameDir
-  End If
+  ' Sentinel-launch is non-interactive: skip JoinGame.bat (which prompts
+  ' set /p) and start DS2 via the Steam URI. The .ini, dinput8.dll, and
+  ' public key were already pushed to gameDir by deploypc2_joiner.bat,
+  ' so DS2 picks up the joiner config on launch.
+  shell.Run "cmd.exe /c start steam://rungameid/335300", 0, False
+  WriteAgentLog "launch via steam://rungameid/335300"
 End Sub
 
 Sub HandleKill(ByVal stamp)
