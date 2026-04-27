@@ -37,6 +37,15 @@ static std::atomic<bool> g_seamlessActive{false};
 static std::atomic<uint32_t> g_blockedCount{0};
 static std::atomic<uint32_t> g_totalCount{0};
 
+// Guest death tracking: when NotifyDeath fires while we are a phantom,
+// record the timestamp. The incoming LeaveGuestPlayer that follows within
+// DEATH_LEAVE_WINDOW_MS is death-triggered, not boss-kill-triggered, so we
+// allow it through to let the death state machine complete naturally.
+// Without this the death camera loops forever — the state machine is waiting
+// for the leave round-trip that our disconnect block suppresses.
+static std::atomic<ULONGLONG> g_guestDiedAtMs{0};
+static constexpr ULONGLONG DEATH_LEAVE_WINDOW_MS = 8000;
+
 // Steam ID whitelist — only signs from these players are shown
 static std::vector<std::string> g_sessionSteamIds;
 static std::mutex g_steamIdMutex;
@@ -278,8 +287,9 @@ static uint8_t* __fastcall SerializeHook(void* thisPtr, uint8_t* target) {
 
         if (IsDeathMessage(className)) {
             LOG_INFO("[SEAMLESS] Death notification sent (allowed): %s", className);
-            // We allow death messages through - the session should survive deaths
-            // because we block the disconnect that would normally follow.
+            // Stamp the death time. ParseHook uses this to allow the follow-up
+            // LeaveGuestPlayer through so the death state machine can complete.
+            g_guestDiedAtMs.store(GetTickCount64());
         }
     }
 
@@ -411,8 +421,29 @@ static bool __fastcall ParseHook(void* thisPtr, void* data, int size) {
         // Handled in helper functions to avoid C2712 (__try + C++ objects).
         if (strstr(className, "NotifyJoinGuestPlayer"))
             OnPhantomJoined();
-        if (strstr(className, "NotifyLeaveGuestPlayer") || strstr(className, "LeaveGuestPlayer"))
-            OnPhantomLeft();
+
+        if (strstr(className, "NotifyLeaveGuestPlayer") || strstr(className, "LeaveGuestPlayer")) {
+            ULONGLONG diedAt = g_guestDiedAtMs.load();
+            ULONGLONG now = GetTickCount64();
+            bool isDeathTriggered = (diedAt != 0 && (now - diedAt) <= DEATH_LEAVE_WINDOW_MS);
+            if (isDeathTriggered) {
+                // This LeaveGuestPlayer is the death state machine completing.
+                // Let it through: the guest's death camera will unfreeze and
+                // the game will send the phantom home normally.
+                // We do NOT call OnPhantomLeft here — the session survives
+                // because we blocked the DisconnectSession that follows.
+                // The guest will re-summon after respawning.
+                LOG_INFO("[SEAMLESS] LeaveGuestPlayer allowed (death-triggered, %llums after death)",
+                         now - diedAt);
+                g_guestDiedAtMs.store(0);
+                // TODO: once Ghidra identifies the warp/respawn function
+                // (run tools/ghidra_respawn_finder.py), call it here instead
+                // of letting the game send the guest home. That gives true
+                // in-world respawn at the host's last bonfire.
+            } else {
+                OnPhantomLeft();
+            }
+        }
     }
 
     return result;
