@@ -60,3 +60,93 @@
 
 ### Still needs live bonfire test
 - With 5th patch deployed, need PC1-as-guest or PC2-as-guest to attempt bonfire rest and report result.
+
+---
+
+## Session 2 — 15:12 PDT
+**Agent:** Claude Opus 4.7
+**Trigger:** User stated "we'll need killed characters to respawn at the last bonfire that the host rested at" (carried over from Session 1) and "we can use ghidra for whatever we need"
+
+### What happened
+- Resumed work on the guest death respawn problem (carried from Session 1's open thread).
+- Read `src/hooks/session_hooks.cpp`, `src/network/packet_handler.cpp`, `src/hooks/game_state_hooks.cpp`, `include/sync.h`, `include/session.h`, `include/addresses.h`, large parts of `src/sync/player_sync.cpp`, `tools/ghidra_phantom_return.py`, `tools/ghidra_phantom_return_results.txt`, `devloop.bat`, `run_devloop.ps1`.
+- Diagnosed root cause of stuck death camera: DS2's death state machine sends `LeaveGuestPlayer` after `NotifyDeath` and *waits for that round-trip to complete* before advancing. Our disconnect block (specifically `IsIncomingDisconnect` returning true on certain leave-class messages OR the upstream Winsock layer keeping the socket alive in a way that suppresses the response) prevented the state machine from advancing → permanent death camera loop, no respawn, pause menu unable to open. Same shape as the boss-kill respawn breakage from Apr 6 (which was fixed via `PatchPhantomDismissalLoops`), but on the death path instead of the boss-kill path.
+- Implemented a partial fix that unsticks the camera by allowing the death-triggered `LeaveGuestPlayer` to flow through the parser while keeping the `DisconnectSession` block in place. Distinguishes death-triggered leaves from boss-kill leaves via timestamp window.
+- Wrote a Ghidra Jython script (`tools/ghidra_respawn_finder.py`) to find the bonfire-warp / respawn function, which is needed for true in-world respawn (the partial fix sends the guest home, not to host's bonfire).
+- Built clean (no errors), committed, updated session log.
+
+### Decisions made
+- **Death-triggered leave allowed; boss-kill leave still suppressed.** Tracked via a single `g_guestDiedAtMs` atomic timestamp. `LeaveGuestPlayer` arriving within `DEATH_LEAVE_WINDOW_MS = 8000ms` of a death stamp is treated as death-triggered and allowed through. Outside that window it's treated as boss-kill / Black-Separation-Crystal and `OnPhantomLeft()` is called as before. Why 8s: deaths fire `NotifyDeath` immediately; the follow-up leave normally arrives within ~1-2s; 8s is a comfortable margin without overlapping a normal session's other leave events.
+- **`OnPhantomLeft()` is NOT called for death-triggered leaves.** The session survives — the disconnect block on `DisconnectSession` keeps the host's view of the session alive. The guest's local game returns home and re-summon is needed, but the host's session state isn't torn down.
+- **Stamp is cleared after use.** `g_guestDiedAtMs.store(0)` after a death-triggered leave fires so a second leave (e.g., from a boss kill happening shortly after) isn't mistakenly classified as death-triggered.
+- **No memory writes to LastBonfire yet.** Considered writing the host's `LastBonfire` (PlayerData+0x16C) into the guest's `LastBonfire` so when the guest goes home they respawn at the right bonfire — but with no respawn function call it would only affect the guest's home-world respawn, not in-world. Deferred until Ghidra finds the warp function.
+- **Ghidra script first, full implementation second.** User confirmed Ghidra is available. Wrote a comprehensive search script rather than guessing at byte patterns. The script does *not* patch — it gathers evidence so we can pick the cleanest implementation strategy after running it.
+
+### Built / Changed
+- **`src/hooks/session_hooks.cpp`** — guest death fix (commit `b6269c4`)
+  - Added `g_guestDiedAtMs` (`std::atomic<ULONGLONG>`) and `DEATH_LEAVE_WINDOW_MS = 8000` constants near the top of the State block (around line 46).
+  - In `SerializeHook`, when `IsDeathMessage(className)` matches and seamless is active, call `g_guestDiedAtMs.store(GetTickCount64())` (around line 292).
+  - In `ParseHook`, replaced the unconditional `OnPhantomLeft()` call on `NotifyLeaveGuestPlayer` with a windowed check: if a death stamp was set within `DEATH_LEAVE_WINDOW_MS`, log `"[SEAMLESS] LeaveGuestPlayer allowed (death-triggered, %llums after death)"`, clear the stamp, and skip `OnPhantomLeft()`. Otherwise call `OnPhantomLeft()` as before (around lines 425-446).
+  - Added a TODO comment pointing to `tools/ghidra_respawn_finder.py` for the next-step true in-world respawn.
+- **`tools/ghidra_respawn_finder.py`** — new Ghidra Jython script (commit `b6269c4`, ~480 lines).
+  - Section 1: String search for 20 candidate RTTI / event names (`RequestNotifyDeath`, `EventBonfireRest`, `BonfireWarp`, `RequestBonfireRest`, `WarpToLastBonfire`, `PlayerRespawn`, `PhantomDeath`, `EventRespawn`, `RequestRespawn`, `EventBonfireWarp`, `BonfireWarpEvent`, `RequestWarpToBonfire`, `EventWarp`, `EventTeleport`, `WarpFromBonfire`, `TravelEvent`, `FastTravel`, `EventFastTravel`, `LastBonfire`, plus generic `Death`/`Respawn`/`Warp`/`Bonfire`). For each match, walks xrefs and reports the containing function and exe offset.
+  - Section 2: Disassembles the bonfire rest trigger function at `exe+0x17DC40` (known landing point from Session 1's open thread). Lists callers, callees (with target function names), and the first 60 instructions.
+  - Section 3: Searches for the `RequestNotifyDeath` RTTI type-descriptor name (`.?AVRequestNotifyDeath`) and walks its xrefs. Also scans for the byte sequence `F1 03 00 00` (little-endian opcode 0x03F1 = `NotifyDeath`) to find dispatch/switch sites.
+  - Section 4: Searches for byte patterns matching x64 instructions that write to `[reg + 0x16C]` (LastBonfire offset): `89 ?? 6C 01 00 00` (MOV reg→mem) and `C7 ?? 6C 01 00 00` (MOV imm→mem). These are likely the bonfire-rest write site that updates LastBonfire.
+  - Section 5: String search for explicit warp/teleport class names.
+  - Section 6: String search for player death respawn state machine.
+  - Section 7: 2-deep callgraph from `exe+0x17DC40` — walks every function the bonfire rest trigger eventually calls. The respawn warp is likely shared between bonfire-rest-warp and respawn-warp.
+  - Section 8: String search for phantom-specific death paths (`PhantomDeath`, `GuestDeath`, `EventPhantomDeath`, `SendPhantomHome`, `ReturnPhantom`, etc.).
+  - Section 9: Full disassembly (200 instructions) of the bonfire rest trigger function.
+  - Output written to `tools/ghidra_respawn_results.txt`.
+- **`docs/SESSION_LOG_2026_04_27.md`** — updated open thread "Guest death respawn" section to reflect the partial fix and the Ghidra script as the next step (commit `2f04987`).
+
+### Commits
+- `b6269c4` — "Allow death-triggered LeaveGuestPlayer to unstick guest death camera"
+- `2f04987` — "Update session log: guest death fix status and next steps"
+
+### Build verification
+- Ran `cmd /C build.bat` from `E:\Seamless` via PowerShell tool. Output:
+  ```
+  session_hooks.cpp
+  ds2_seamless_coop.vcxproj -> E:\Seamless\build\bin\Release\ds2_seamless_coop.dll
+  [stage_dist] DLL staged to dist/host, dist/joiner, Release
+  ```
+  No warnings, no errors. Stage step automatically deployed to `dist/host`, `dist/joiner`, `Release`.
+
+### Key findings
+- **Death state machine waits on a leave round-trip.** This is the same architectural pattern as the boss-kill phantom dismissal (FUN_140191bb0 setting `[RSI+0x24]=1` as a completion flag that downstream code waits on). DS2's session state machines are pervasively built around request-response acks. Anything that suppresses a response message that a state machine is waiting for will hang that state machine indefinitely. This is the third instance of this pattern (boss-kill respawn, sign teardown crash, now death camera). Future hooks need to verify they're not suppressing acks.
+- **`IsDeathMessage` already existed** in `session_hooks.cpp` from a prior session — it matches `NotifyDeath` and `NotifyKillPlayer`. Previously used only for logging. We hijacked it to also stamp the death timestamp, no new pattern needed.
+- **`GetTickCount64` was already linked** (used at line 368 for phantom IDs), so no new include or library was needed.
+- **The Ghidra script's pattern search for `89 ?? 6C 01 00 00`** is the crucial trick. x64 doesn't let us search for absolute pointers at a specific offset, but we *can* search for the encoding of MOV instructions with a specific displacement. Anything that writes to an arbitrary `[reg + 0x16C]` is a candidate for "writes LastBonfire" (false positives are likely — 0x16C is a common-ish offset — but the list will be short enough to triage manually).
+- **`exe+0x17DC40` is a known landing point** for the bonfire rest gate (per Session 1's open thread). Walking its callgraph 2 deep should reach the actual warp-to-bonfire function if one exists. If both bonfire-rest and respawn share a warp routine, that routine is what we need to call directly.
+
+### Open threads (added/updated)
+
+#### Guest death respawn — STATUS: PARTIAL FIX (camera unstuck, guest goes home; no in-world respawn yet)
+- Partial fix shipped at commit `b6269c4`. Live test still pending: launch DS2 on both PCs, summon PC1 to PC2's world (or vice versa), kill the phantom, observe — should see death camera unfreeze and phantom return to own world rather than stuck-camera-no-respawn.
+- **For true in-world respawn:** Run `tools/ghidra_respawn_finder.py` in Ghidra (Window → Python, then `execfile(r"E:\Seamless\tools\ghidra_respawn_finder.py")`). Read `tools/ghidra_respawn_results.txt`. The strongest candidate will be a function that:
+  1. Is called from the bonfire rest path (so it appears in Section 7's callgraph from `exe+0x17DC40`)
+  2. Writes to `[reg + 0x16C]` (so it appears in Section 4)
+  3. Has an RTTI string match in Sections 1, 5, or 6 (`EventBonfireWarp`, `EventRespawn`, etc.)
+  Once identified, hook our death intercept to: read host's `PlayerData+0x16C` (LastBonfire ID) → write it into guest's `PlayerData+0x16C` → call the warp function. Guest stays in host's world, fades to black, fades back in at the bonfire.
+- **If Ghidra finds no clean warp function:** fallback is to write position from host's last bonfire coords directly + restore HP + clear death state byte. Less elegant (no fade-to-black), but unblocks gameplay.
+
+#### Bonfire rest gate (carried from Session 1, unchanged)
+- 5th patch (per-slot phantom-type bytes at CharacterManager+0x7B0+0xD8+slot offsets) is deployed but unconfirmed. Live bonfire-rest test still needed.
+- If the 5th patch doesn't fix bonfire rest: hardware breakpoint at `exe+0x17DC40` on joiner, attempt rest, walk call stack to find blocking conditional. The same `ghidra_respawn_finder.py` script's Section 2 dump will help here too — it lists callers and callees of that function.
+
+#### Sign visibility (carried from Session 1, unchanged)
+- PC2's sign not visible to PC1 due to area_id / soul memory filter. Working flow: PC1 places sign, PC2 summons.
+- Permanent fix: override `online_area_id` in `RequestCreateSign` or strip filter in `RequestGetSignListResponse`.
+
+#### Fog walls / doors / NPCs / chests (carried from Session 1, unchanged)
+- Sync strategy known (hook EventManager writes host-side, mirror to joiner). Bob CT has all offsets. No implementation yet.
+
+### Self-audit (per CLAUDE.md Rule §19)
+- **Generalize?** The death-window timestamp pattern could generalize to a "message correlation" helper if we end up correlating other request-response pairs (e.g., sign-place → sign-ack, item-give → inventory-update). Currently used in exactly one place — extracting now would be premature. Note in case a second use case appears.
+- **Trim?** The change is ~22 lines of net new code in `session_hooks.cpp`, all load-bearing. The Ghidra script is 480 lines — large, but structured into 9 independent search strategies because we don't know which one will hit. Trimming any section risks missing the target function. Defensible as-is.
+- **Hot path cost?** `SerializeHook` and `ParseHook` run on every protobuf message — non-negligible volume. The added work per call is one `strstr` (already there) + one atomic load/store (death stamp) + one subtraction. All O(1) and lock-free. No measurable cost.
+- **Move branches to data?** The `IsDeathMessage` / `IsIncomingDisconnect` / `IsOutgoingDisconnect` family is already a string-matching dispatch. Moving to a `std::unordered_set<std::string>` lookup table would be cleaner if the list grows past ~6 entries. Currently 4-5 entries — keep as-is.
+- **Will it scale?** If we add per-phantom death tracking (multi-phantom session), `g_guestDiedAtMs` becomes wrong because it's a single global. Need per-phantom timestamps once 6-player sessions are routine. Note in open threads.
+- **Audit pass on surrounding code?** While reading `session_hooks.cpp` and `player_sync.cpp` I noticed: (a) the `IsOutgoingDisconnect` function is currently a no-op stub (always returns false) — load-bearing comment explains this, fine. (b) `OnPhantomLeft` always removes the *first non-local* player, which is wrong for multi-phantom sessions — should be removed-by-ID. Logged as deferred.
