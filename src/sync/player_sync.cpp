@@ -929,12 +929,44 @@ void PlayerSync::EnableSummoning() {
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
 
+    // ==========================================================================
+    // 5. Per-slot phantom-type bytes — CharacterManager → +0x7B0 → +0xD8 → +0x100/0x118/0x130/0x148
+    // Source: Bob Edition CT "Invade as Host.cea" — zeros 4 slots (4 bytes, 0x18 apart)
+    // These may gate bonfire rest independently of TeamType/PhantomField.
+    // Chain: GMI+0x18 = CharacterManager, then +0x7B0 → +0xD8 → slot bytes
+    // ==========================================================================
+    uint8_t slotBytes[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+    __try {
+        uintptr_t chrMgr = 0;
+        if (Memory::Read<uintptr_t>(gmImp + 0x18, &chrMgr) && chrMgr) {
+            uintptr_t p7b0 = 0;
+            if (Memory::Read<uintptr_t>(chrMgr + 0x7B0, &p7b0) && p7b0) {
+                uintptr_t pd8 = 0;
+                if (Memory::Read<uintptr_t>(p7b0 + 0xD8, &pd8) && pd8) {
+                    static const uintptr_t slotOffsets[4] = { 0x100, 0x118, 0x130, 0x148 };
+                    for (int i = 0; i < 4; i++) {
+                        uint8_t val = 0;
+                        if (Memory::Read<uint8_t>(pd8 + slotOffsets[i], &val)) {
+                            slotBytes[i] = val;
+                            if (val != 0) {
+                                Memory::Write<uint8_t>(pd8 + slotOffsets[i], (uint8_t)0);
+                                LOG_INFO("EnableSummoning: phantom slot[%d] zeroed (was %u) at [CMgr+0x7B0+0xD8]+0x%llX",
+                                         i, val, (unsigned long long)slotOffsets[i]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+
     if (doDump) {
         LOG_INFO("[ENSUM] state teamType=%u@0x%llX phantomField=%u@0x%llX bonfireBits=0x%X chrPhantomId=%u "
-                 "ptrs(d0=0x%llX b8=0x%llX b0=0x%llX playerPtr=0x%llX)",
+                 "slots=%u/%u/%u/%u ptrs(d0=0x%llX b8=0x%llX b0=0x%llX playerPtr=0x%llX)",
                  (unsigned)teamTypeVal, (unsigned long long)s_teamTypeAddr,
                  (unsigned)phantomFieldRead, (unsigned long long)playerPtrLog,
                  (unsigned)bonfireFlagsRead, (unsigned)chrPhantomIdRead,
+                 (unsigned)slotBytes[0], (unsigned)slotBytes[1], (unsigned)slotBytes[2], (unsigned)slotBytes[3],
                  (unsigned long long)ptr_d0_log,
                  (unsigned long long)ptr_b8_log,
                  (unsigned long long)ptr_b0_log,
