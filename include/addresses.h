@@ -251,6 +251,7 @@ namespace ItemGib {
 namespace ItemIDs {
     constexpr uint32_t WhiteSignSoapstone      = 0x03B280B0;
     constexpr uint32_t SmallWhiteSignSoapstone  = 0x03B2A7C0;
+    constexpr uint32_t BoneOfOrder             = 0x400001A2;
 }
 
 // Item category types

@@ -930,6 +930,57 @@ void PlayerSync::EnableSummoning() {
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
 
     // ==========================================================================
+    // Give Bone of Order once per session so sinner penalty can be cleared
+    // ==========================================================================
+    static bool s_boneGiven = false;
+    if (!s_boneGiven) {
+        uintptr_t bag = 0;
+        if (ResolveItemGive(bag)) {
+            DS2ItemStruct bone = {};
+            bone.type       = ItemCategory::Consumable;
+            bone.itemId     = ItemIDs::BoneOfOrder;
+            bone.durability = FLT_MAX;
+            bone.quantity   = 5;
+            bone.upgrade    = 0;
+            bone.infusion   = 0;
+            __try {
+                g_itemGiveFunc(reinterpret_cast<void*>(bag), &bone, 1, 0);
+                s_boneGiven = true;
+                LOG_INFO("EnableSummoning: gave 5x Bone of Order");
+            } __except(EXCEPTION_EXECUTE_HANDLER) {
+                LOG_WARNING("EnableSummoning: Bone of Order give failed");
+            }
+        }
+    }
+
+    // ==========================================================================
+    // Sinner points — zero continuously so force-kill dev cycles never trigger
+    // the "Bone of Order" penalty popup (sinner_points stored in save).
+    // Chain: GMI → [+0xD0] (PlayerCtrl) → +0x490 (PlayerParam) → +0x1D7 (SinnerPoints byte)
+    //        same chain → +0x1D6 = SinnerLevel
+    // Source: DS2S-META PlayerParam offsets (pseudostripy/DS2S-META)
+    // ==========================================================================
+    __try {
+        uintptr_t pc = 0;
+        if (Memory::Read<uintptr_t>(gmImp + 0xD0, &pc) && pc) {
+            uintptr_t pp = 0;
+            if (Memory::Read<uintptr_t>(pc + 0x490, &pp) && pp) {
+                uint8_t sinnerLvl = 0, sinnerPts = 0;
+                Memory::Read<uint8_t>(pp + 0x1D6, &sinnerLvl);
+                Memory::Read<uint8_t>(pp + 0x1D7, &sinnerPts);
+                if (sinnerLvl != 0) {
+                    Memory::Write<uint8_t>(pp + 0x1D6, (uint8_t)0);
+                    LOG_INFO("EnableSummoning: SinnerLevel zeroed (was %u)", sinnerLvl);
+                }
+                if (sinnerPts != 0) {
+                    Memory::Write<uint8_t>(pp + 0x1D7, (uint8_t)0);
+                    LOG_INFO("EnableSummoning: SinnerPoints zeroed (was %u)", sinnerPts);
+                }
+            }
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+
+    // ==========================================================================
     // 5. Per-slot phantom-type bytes — CharacterManager → +0x7B0 → +0xD8 → +0x100/0x118/0x130/0x148
     // Source: Bob Edition CT "Invade as Host.cea" — zeros 4 slots (4 bytes, 0x18 apart)
     // These may gate bonfire rest independently of TeamType/PhantomField.

@@ -47,6 +47,10 @@ REM --- Kill PC2 DS2 via sentinel ---
 call "%ROOT%killpc2.bat" >nul 2>&1
 echo [devloop] PC2 DarkSoulsII kill sentinel sent
 
+REM --- Wait for DLL file lock to release (Steam may relaunch briefly) ---
+echo [devloop] waiting for DLL lock to clear...
+ping -n 4 127.0.0.1 >nul
+
 REM --- Build if requested ---
 if %BUILD_DO%==1 (
     call "%ROOT%build.bat"
