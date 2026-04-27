@@ -23,6 +23,8 @@ nul
 # Logs
 *.log
 deploy*_out.txt
+setup_winrm*_out.txt
+installpc2_out.txt
 
 # Dist/Release binaries (source only in git)
 dist/*.exe
