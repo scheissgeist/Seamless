@@ -4,54 +4,59 @@
 **Duration context:** Long session (continued from Apr 26 context)
 
 ## What happened
-- Continued live two-PC testing (PC1 host, PC2 joiner via LAN 192.168.0.16/17)
-- PC2 was confirmed blocked from resting at bonfires despite all 4 prior patches succeeding
-- Launched 4 parallel research agents to investigate bonfire gate, fog walls, enemy sync, and door/event protocol
-- Synthesized all agent findings and added a 5th patch
-- Built and staged new DLL (dist/host, dist/joiner, Release all updated)
-- Could not deploy to PC1 — DS2 was still running, dinput8.dll locked
+- Continued live two-PC testing (PC1=Gwister host, PC2=Slopper joiner, LAN 192.168.0.16/17)
+- PC2 confirmed blocked from resting at bonfires with all prior patches active
+- PC1 entered PC2's world as guest — also blocked from bonfire rest
+- Launched 4 parallel research agents: bonfire gate, fog walls, enemy sync, door/event protocol
+- Built and deployed new DLL with 5th patch + sinner fix + Bone of Order give
+- Death bug found: when guest (PC1) dies in host's world, stuck in death camera — no respawn
 
 ## Decisions made
-- **5th phantom-slot patch added** — Bob Edition CT "Invade as Host.cea" zeros 4 per-slot phantom-type bytes at `[[[[GMI]+18]+7B0]+D8]+100/118/130/148`. These are CharacterManager per-slot phantom-type values not covered by the prior 4 patches. Added to `EnableSummoning()` with full diagnostics.
-- **Root cause of bonfire block is still unknown** — all 5 patches now in, but we don't have live test confirmation yet. The actual bonfire rest trigger is at `DarkSoulsII.exe+0x17DC40`; the gate check is in its caller.
-- **No further agent spawning** — all 4 agents returned. Summary absorbed into research docs.
+- **5th phantom-slot patch** — Bob Edition CT "Invade as Host.cea" zeros 4 per-slot phantom-type bytes at `CharacterManager→+0x7B0→+0xD8→+0x100/118/130/148`. Added to `EnableSummoning()`.
+- **Sinner points zeroed** — `PlayerCtrl+0x490+0x1D6/1D7` zeroed each tick to prevent Bone of Order penalty from kill-cycle testing
+- **Bone of Order given** — 5x given once per session via ItemGive so penalty can be manually cleared
+- **devloop 3s wait** — DLL lock takes time to release after taskkill; ping delay added
+- **run_devloop.ps1** — allows Claude to trigger kill+deploy+launch from tool calls
 
 ## Built / Changed
-- `src/sync/player_sync.cpp` — added 5th patch block (CharacterManager per-slot bytes), expanded [ENSUM] dump to include slot byte values. Commit: `996c7bc`
-- `docs/DS2_PHANTOM_REMOVAL_RESEARCH.md` — updated §7 with all new findings: bonfire gate strategy, fog wall EventManager offsets, enemy sync conclusion, door/chest/item/NPC sync strategy
+- `src/sync/player_sync.cpp` — 5th patch block, sinner zeroing, Bone of Order give. Commits: `996c7bc`, `0e45420`
+- `include/addresses.h` — BoneOfOrder item ID `0x400001A2`
+- `devloop.bat` — 3s DLL-lock wait after kill
+- `run_devloop.ps1` — new: fire devloop from Claude Code tool
+- `docs/DS2_PHANTOM_REMOVAL_RESEARCH.md` — updated §7 with all new research findings
+
+## Key log findings (Apr 27 session)
+- All 5 patches confirming on PC1 (host): `teamType=0, phantomField=0, bonfireBits=0x80030+, chrPhantomId=0, slots=0/0/0/0`
+- Slot bytes found as 8/9/10/11 on first tick, zeroed immediately — 5th patch IS finding data
+- `bonfireBits` pattern: game cycles `0x80026→0x80036` (we patch bits 4+5), settles to `0x80038`, jumps to `0x8C038/0x9C038` on death. Upper bits are game-managed state, not our target.
+- Death at 01:35:22: `RequestNotifyDeath` fired, session survived (disconnect block working), but PC1 stuck in death camera
+- Sign visibility asymmetric: PC2's sign not visible to PC1 (area ID / soul memory filter). PC1's sign visible to PC2 immediately. Working flow: PC1 places sign, PC2 summons PC1.
 
 ## Open threads
 
-### Bonfire rest (CRITICAL — still blocked)
-- All 5 patches succeed; gate is elsewhere
-- **Next action:** Set hardware breakpoint at `DarkSoulsII.exe+0x17DC40` (bonfire rest trigger, from Bob CT) on joiner, attempt rest, walk call stack backwards to the conditional check. That's the 5th gate.
-- **Alternative:** CE scan for phantom count — value 0 (no phantoms), summon phantom → value 1. That counter address is the check.
-- Note: the check is "are there phantoms in the world" (host-side count), not just "am I a phantom". Both machines need to stop reporting phantom presence.
+### Guest death respawn (PARTIAL FIX — camera unstuck, guest goes home)
+- **Root cause confirmed:** Death state machine sends `LeaveGuestPlayer` and waits for it to complete. Our disconnect block was suppressing it → permanent death camera loop.
+- **Fix shipped (commit `b6269c4`):** `src/hooks/session_hooks.cpp`
+  - `g_guestDiedAtMs` stamped in SerializeHook when `NotifyDeath` fires
+  - ParseHook: if `LeaveGuestPlayer` arrives within 8s of death stamp, allow it through (state machine completes, guest goes home naturally)
+  - Session survives because `DisconnectSession` is still blocked
+- **Current behavior:** guest dies → death camera unfreezes → guest returns to own world → re-summon needed
+- **Next step — true in-world respawn:** Run `tools/ghidra_respawn_finder.py` in Ghidra to find the bonfire warp function. Once found, replace the `LeaveGuestPlayer` allow with a direct warp call targeting `PlayerData+0x16C` (LastBonfire). The Ghidra script searches for bonfire warp strings, `RequestNotifyDeath` RTTI, MOV writes to offset `+0x16C`, and calltree from `exe+0x17DC40` (bonfire rest trigger).
 
-### Fog walls
-- No protobuf. Purely local EventManager table writes.
-- **Known offsets** (Bob Edition CT): Cardinal Tower fog #1 = EventManager leaf+0xA13 bit 4. Full list in CT World Flags/Fog Walls/ XML entries.
-- **Sync strategy:** Hook host-side EventManager writes → broadcast flag address+value to all joiners → mirror write on joiner side. No server involvement.
-- EventManager chain: `GMI → [+0x70] → EventManager`, flags at EventManager+0x20 or EventManager+0x58+0x20
+### Bonfire rest (still blocked — 5th patch unconfirmed)
+- No bonfire attempt was made this session with the new DLL — couldn't confirm if 5th patch fixes it.
+- **Next action:** Hardware breakpoint at `DarkSoulsII.exe+0x17DC40` (bonfire rest trigger) in CE on joiner, attempt rest, walk call stack to find the conditional gate.
+- The `bonfireBits` at `+0xD0+0xB8+0x4C8` may not be the right field — game manages those bits dynamically and the block persists regardless.
 
-### Door/chest/item/NPC interactions
-- Same EventManager sync approach as fog walls
-- Bob CT has exact byte/bit offsets for: mansion doors, NPC dead flags, bonfire levels, fog walls
-- `RequestNotifyRingBell` (0x03C9) is the only world-event protobuf — Belfry bells specifically
+### Sign visibility (asymmetric)
+- PC2's sign not visible to PC1 due to area ID / soul memory / area-completion filter in `RequestGetSignListResponse`
+- **Fix:** Override `online_area_id` in PC2's `RequestCreateSign` to match PC1's current area, or strip the filter in the sign list response handler.
+- Working flow until fixed: PC1 places sign → PC2 summons PC1.
 
-### Enemy sync
-- `RequestNotifyKillEnemy` is telemetry only — server discards after counting, doesn't forward
-- Per-entity state is engine P2P (CharacterManager + NetSessionManager layer), not Frpg2
-- Not blocking anything we're working on right now
+### Fog walls / doors / NPCs
+- All world state in EventManager table. Bob CT has exact offsets.
+- Sync strategy: hook EventManager writes host-side, mirror to joiner via P2P channel.
+- No implementation started yet.
 
-### IP address memory (overlay)
-- Committed in `6e27497` (GetModuleHandleExA path fix) but DLL not yet deployed to PC1 (locked)
-- Next session: run `deploylocal_host.bat` and `deploypc2_joiner.bat` after closing DS2
-
-## Key findings
-- **Bonfire rest trigger:** `DarkSoulsII.exe+0x17DC40` (Bob Edition CT "Rest at Majula Bonfire.cea" — `mov edx, #4650; call DarkSoulsII.exe+17DC40; rcx = [[[GMI]+70]+58]`)
-- **5th phantom-slot bytes:** `CharacterManager(GMI+0x18) → +0x7B0 → +0xD8 → +0x100/0x118/0x130/0x148` — from "Invade as Host.cea"
-- **Fog wall EventManager offsets confirmed:** per-flag bit writes at known offsets, fully mirror-able
-- **No public source documents the bonfire phantom count gate** — needs live CE/Ghidra session
-- **LukeYui and Enhanced Multiplayer both closed-source** — cannot extract their bonfire fix
-- **All world state (fog, doors, bonfires, NPCs) is EventManager table** — single sync mechanism handles all of it once implemented
+### Still needs live bonfire test
+- With 5th patch deployed, need PC1-as-guest or PC2-as-guest to attempt bonfire rest and report result.
