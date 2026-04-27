@@ -36,6 +36,7 @@ if errorlevel 1 (
 
 copy /Y "%AGENT_SRC%" "Z:\SeamlessRemoteAgent.vbs"
 set "R1=%ERRORLEVEL%"
+if exist "%ROOT%Base\setup_winrm_pc2.ps1" copy /Y "%ROOT%Base\setup_winrm_pc2.ps1" "Z:\setup_winrm_pc2.ps1" >nul 2>&1
 net use Z: /delete /y >nul 2>&1
 
 if not "%R1%"=="0" (
@@ -71,7 +72,15 @@ if not "%R2%"=="0" (
 )
 
 echo.
-echo Agent installed. Reboot PC2 (or run SeamlessRemoteAgent.vbs from
-echo the Startup folder once) to start it. After that, launchpc2.bat /
-echo killpc2.bat will work.
+echo Agent installed.
+echo.
+echo NEXT (one-time per PC2 install):
+echo   1. On PC2 (this is the test machine): run setup_winrm_pc2.ps1
+echo      (now sitting at the root of the DS2 Game folder) as admin.
+echo   2. On PC1 (this machine): run setup_winrm_pc1.bat as admin.
+echo   3. Reboot PC2 or run Startup\SeamlessRemoteAgent.vbs once to
+echo      start the agent.
+echo.
+echo After WinRM is set up: restartpc2_agent.bat hot-swaps the agent
+echo with no PC2 input needed.
 exit /b 0
