@@ -45,15 +45,28 @@ if errorlevel 1 (
     net use U: /delete /y >nul 2>&1
 )
 
-REM --- Kill old agent + start new agent via WinRM ---
+REM --- Kill old agent + start new agent via WinRM Scheduled Task ---
+REM A direct Start-Process from inside WinRM dies when the session ends
+REM (process inherits the remote-host job lifetime). Using a Scheduled
+REM Task as a one-shot trigger detaches the process so it survives.
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$secure = ConvertTo-SecureString $env:PC2_PASS -AsPlainText -Force; " ^
   "$cred = New-Object PSCredential($env:PC2_USER, $secure); " ^
   "try { " ^
   "  $session = New-PSSession -ComputerName $env:PC2_HOST -Credential $cred -Authentication Negotiate -ErrorAction Stop; " ^
-  "  Invoke-Command -Session $session -ScriptBlock { Get-Process -Name wscript -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*SeamlessRemoteAgent*' -or $_.CommandLine -like '*SeamlessRemoteAgent*' } | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process -Name wscript -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }; " ^
-  "  Start-Sleep -Seconds 1; " ^
-  "  Invoke-Command -Session $session -ScriptBlock { $vbs = 'C:\Program Files (x86)\Steam\steamapps\common\Dark Souls II Scholar of the First Sin\Game\SeamlessRemoteAgent.vbs'; if (Test-Path $vbs) { Start-Process wscript.exe -ArgumentList $vbs } else { Write-Output 'AGENT_VBS_MISSING' } }; " ^
+  "  Invoke-Command -Session $session -ScriptBlock { Get-Process -Name wscript -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }; " ^
+  "  Start-Sleep -Milliseconds 500; " ^
+  "  Invoke-Command -Session $session -ScriptBlock { " ^
+  "    $vbs = 'C:\Program Files (x86)\Steam\steamapps\common\Dark Souls II Scholar of the First Sin\Game\SeamlessRemoteAgent.vbs'; " ^
+  "    if (-not (Test-Path $vbs)) { Write-Output 'AGENT_VBS_MISSING'; return }; " ^
+  "    Unregister-ScheduledTask -TaskName SeamlessAgentLaunch -Confirm:$false -ErrorAction SilentlyContinue; " ^
+  "    $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('\"' + $vbs + '\"'); " ^
+  "    $trigger = New-ScheduledTaskTrigger -AtLogOn; " ^
+  "    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited; " ^
+  "    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero); " ^
+  "    Register-ScheduledTask -TaskName SeamlessAgentLaunch -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null; " ^
+  "    Start-ScheduledTask -TaskName SeamlessAgentLaunch " ^
+  "  }; " ^
   "  Remove-PSSession $session; " ^
   "  Write-Output '[restartpc2_agent] OK' " ^
   "} catch { " ^

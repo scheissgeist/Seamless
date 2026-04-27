@@ -1,60 +1,70 @@
 @echo off
 REM ONE-TIME SETUP on PC1 (this machine).
-REM Adds PC2's hostname to PC1's WinRM TrustedHosts list so we can
-REM remotely manage processes on PC2 (start/stop the agent, kill stuck
-REM game processes) without WinRM cert validation.
-REM
+REM Adds PC2's hostname to PC1's WinRM TrustedHosts list.
 REM REQUIRES ADMIN. Right-click -> Run as administrator.
-REM
-REM This is a real reduction in PC1's auth posture: any compromise of
-REM the trusted host can spoof Kerberos-less auth back to PC1. Only run
-REM this on a closed LAN with machines you trust.
 
 setlocal
 set "ROOT=%~dp0"
 set "LOCAL_ENV=%ROOT%local.env.bat"
+set "LOG=%ROOT%setup_winrm_pc1_out.txt"
+
+REM Tee everything to a log file so we can see what happened even if
+REM the window closes too fast.
+echo ================================================ > "%LOG%"
+echo setup_winrm_pc1.bat run at %DATE% %TIME%        >> "%LOG%"
+echo ================================================ >> "%LOG%"
 
 if not exist "%LOCAL_ENV%" (
-    echo [setup_winrm_pc1] Missing local.env.bat
+    echo [setup_winrm_pc1] Missing local.env.bat | tee
+    echo [setup_winrm_pc1] Missing local.env.bat >> "%LOG%"
+    pause
     exit /b 1
 )
 call "%LOCAL_ENV%"
+echo PC2_HOST=%PC2_HOST% >> "%LOG%"
 
 net session >nul 2>&1
 if errorlevel 1 (
-    echo [setup_winrm_pc1] Must run as administrator. Right-click -^> Run as administrator.
+    echo [setup_winrm_pc1] NOT ADMIN -- right-click and pick "Run as administrator" >> "%LOG%"
+    echo [setup_winrm_pc1] NOT ADMIN -- right-click and pick "Run as administrator"
+    type "%LOG%"
+    pause
     exit /b 1
 )
+echo Admin check OK >> "%LOG%"
 
-REM --- Make sure WinRM is configured on this side ---
-winrm quickconfig -quiet -force
+winrm quickconfig -quiet -force >> "%LOG%" 2>&1
 if errorlevel 1 (
-    echo [setup_winrm_pc1] winrm quickconfig failed
+    echo [setup_winrm_pc1] winrm quickconfig failed -- see %LOG% >> "%LOG%"
+    type "%LOG%"
+    pause
     exit /b 1
 )
+echo winrm quickconfig OK >> "%LOG%"
 
-REM --- Read existing TrustedHosts ---
-for /f "tokens=2 delims==" %%A in ('winrm get winrm/config/client ^| findstr /R /C:"TrustedHosts"') do set "EXISTING=%%A"
-set "EXISTING=%EXISTING: =%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$target = $env:PC2_HOST; " ^
+  "$current = (Get-Item WSMan:\localhost\Client\TrustedHosts -ErrorAction SilentlyContinue).Value; " ^
+  "if (-not $current) { $current = '' }; " ^
+  "$entries = @($current -split ',' | Where-Object { $_ -ne '' } | ForEach-Object { $_.Trim() }); " ^
+  "if ($entries -contains $target) { Write-Host ('[setup_winrm_pc1] ' + $target + ' already in TrustedHosts: ' + $current); exit 0 }; " ^
+  "$entries += $target; " ^
+  "$new = ($entries -join ','); " ^
+  "Set-Item WSMan:\localhost\Client\TrustedHosts -Value $new -Force; " ^
+  "Write-Host ('[setup_winrm_pc1] TrustedHosts now: ' + $new); " ^
+  "exit 0" >> "%LOG%" 2>&1
 
-if defined EXISTING (
-    echo %EXISTING% | findstr /I /C:"%PC2_HOST%" >nul
-    if not errorlevel 1 (
-        echo [setup_winrm_pc1] %PC2_HOST% already in TrustedHosts: %EXISTING%
-        exit /b 0
-    )
-    set "NEW=%EXISTING%,%PC2_HOST%"
-) else (
-    set "NEW=%PC2_HOST%"
-)
-
-powershell -NoProfile -Command "Set-Item WSMan:\localhost\Client\TrustedHosts -Value '%NEW%' -Force"
 if errorlevel 1 (
-    echo [setup_winrm_pc1] Failed to set TrustedHosts
+    echo [setup_winrm_pc1] PowerShell TrustedHosts step failed >> "%LOG%"
+    type "%LOG%"
+    pause
     exit /b 1
 )
 
+echo. >> "%LOG%"
+echo Done. >> "%LOG%"
+type "%LOG%"
 echo.
-echo [setup_winrm_pc1] TrustedHosts now: %NEW%
-echo Next: run setup_winrm_pc2.ps1 ON PC2 (deploy via SMB or copy manually)
+echo Press any key to close this window.
+pause
 exit /b 0
