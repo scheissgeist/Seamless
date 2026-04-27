@@ -330,6 +330,15 @@ void SessionManager::NotifyPlayerDeath(uint64_t playerId) {
     }
 }
 
+void SessionManager::ApplyRemotePlayerDeath(uint64_t playerId) {
+    std::lock_guard<std::mutex> lock(m_playersMutex);
+    SessionPlayer* player = GetPlayer(playerId);
+    if (player) {
+        player->isAlive = false;
+        LOG_INFO("Remote player %s died", player->playerName.c_str());
+    }
+}
+
 void SessionManager::NotifyPlayerRespawn(uint64_t playerId) {
     bool shouldBroadcast = false;
     {
@@ -351,18 +360,18 @@ void SessionManager::NotifyPlayerRespawn(uint64_t playerId) {
     }
 }
 
+void SessionManager::ApplyRemotePlayerRespawn(uint64_t playerId) {
+    std::lock_guard<std::mutex> lock(m_playersMutex);
+    SessionPlayer* player = GetPlayer(playerId);
+    if (player) {
+        player->isAlive = true;
+        LOG_INFO("Remote player %s respawned", player->playerName.c_str());
+    }
+}
+
 void SessionManager::OnBossDefeated(uint32_t bossId) {
     LOG_INFO("Boss %u defeated in session", bossId);
-
-    Network::BossDefeatedPacket packet{};
-    packet.header.magic = 0x44533243;
-    packet.header.type = Network::PacketType::BossDefeated;
-    packet.header.size = sizeof(Network::BossDefeatedPacket);
-    packet.bossId = bossId;
-    packet.defeatTime = 0;
-
-    auto& peerMgr = Network::PeerManager::GetInstance();
-    peerMgr.BroadcastPacket(&packet.header);
+    Sync::ProgressSync::GetInstance().SyncBossDefeat(bossId);
 }
 
 void SessionManager::OnBonfireRested(uint32_t bonfireId) {

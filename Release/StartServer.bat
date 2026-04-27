@@ -12,5 +12,13 @@ echo Press Ctrl+C to stop the server.
 echo ================================================
 echo.
 
+call "%~dp0verify_keys.bat"
+if errorlevel 1 (
+echo.
+echo Key verification failed. Server not started.
+pause
+exit /b 1
+)
+
 cd /d "%~dp0Server"
 Server.exe

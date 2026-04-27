@@ -30,9 +30,9 @@ static void __fastcall PlayerDeathHook(void* playerPtr) {
 
     // Notify session manager
     auto& sessionMgr = DS2Coop::Session::SessionManager::GetInstance();
-    auto* localPlayer = sessionMgr.GetLocalPlayer();
-    if (localPlayer) {
-        sessionMgr.NotifyPlayerDeath(localPlayer->playerId);
+    uint64_t localPlayerId = sessionMgr.GetLocalPlayerId();
+    if (localPlayerId != 0) {
+        sessionMgr.NotifyPlayerDeath(localPlayerId);
     }
 
     // Call original - let the death happen

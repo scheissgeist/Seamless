@@ -45,6 +45,7 @@ public:
     SessionState GetState() const { return m_state; }
     bool IsActive() const { return m_state == SessionState::Connected || m_state == SessionState::InGame; }
     bool IsHost() const { return m_isHost; }
+    uint64_t GetLocalPlayerId() const { return m_localPlayerId; }
     
     std::vector<SessionPlayer> GetPlayers() const {
         std::lock_guard<std::mutex> lock(m_playersMutex);
@@ -61,6 +62,8 @@ public:
     void UpdatePlayerLevel(uint64_t playerId, uint32_t soulLevel);
     void NotifyPlayerDeath(uint64_t playerId);
     void NotifyPlayerRespawn(uint64_t playerId);
+    void ApplyRemotePlayerDeath(uint64_t playerId);
+    void ApplyRemotePlayerRespawn(uint64_t playerId);
     
     // Session events that should persist
     void OnBossDefeated(uint32_t bossId);

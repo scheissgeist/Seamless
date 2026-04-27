@@ -354,8 +354,7 @@ static void OnPhantomLeft() {
     LOG_INFO("[SEAMLESS] Phantom left world — removing from session");
     auto& sm = DS2Coop::Session::SessionManager::GetInstance();
     auto players = sm.GetPlayers();
-    auto* local = sm.GetLocalPlayer();
-    uint64_t localId = local ? local->playerId : 0;
+    uint64_t localId = sm.GetLocalPlayerId();
     for (const auto& p : players) {
         if (p.playerId != localId) {
             sm.RemovePlayer(p.playerId);

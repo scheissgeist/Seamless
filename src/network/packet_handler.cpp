@@ -47,18 +47,16 @@ void PacketHandler::HandlePacket(const PacketHeader* packet, const PeerInfo& sen
             break;
 
         case PacketType::PlayerDeath:
-            LOG_INFO("Remote player %s died", sender.playerName.c_str());
             {
                 auto& sessionMgr = DS2Coop::Session::SessionManager::GetInstance();
-                sessionMgr.NotifyPlayerDeath(sender.playerId);
+                sessionMgr.ApplyRemotePlayerDeath(sender.playerId);
             }
             break;
 
         case PacketType::PlayerRespawn:
-            LOG_INFO("Remote player %s respawned", sender.playerName.c_str());
             {
                 auto& sessionMgr = DS2Coop::Session::SessionManager::GetInstance();
-                sessionMgr.NotifyPlayerRespawn(sender.playerId);
+                sessionMgr.ApplyRemotePlayerRespawn(sender.playerId);
             }
             break;
 
@@ -141,7 +139,7 @@ void PacketHandler::HandleBossDefeated(const BossDefeatedPacket* packet) {
     LOG_INFO("Boss %u was defeated by remote player", packet->bossId);
 
     auto& progressSync = DS2Coop::Sync::ProgressSync::GetInstance();
-    progressSync.SyncBossDefeat(packet->bossId);
+    progressSync.ApplyRemoteBossDefeat(packet->bossId);
 }
 
 void PacketHandler::HandleEventFlag(const EventFlagPacket* packet) {
@@ -150,5 +148,5 @@ void PacketHandler::HandleEventFlag(const EventFlagPacket* packet) {
     LOG_DEBUG("Event flag %u set to %d", packet->flagId, packet->flagValue);
 
     auto& progressSync = DS2Coop::Sync::ProgressSync::GetInstance();
-    progressSync.SyncEventFlag(packet->flagId, packet->flagValue);
+    progressSync.ApplyRemoteEventFlag(packet->flagId, packet->flagValue);
 }

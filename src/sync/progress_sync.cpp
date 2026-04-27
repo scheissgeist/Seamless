@@ -51,6 +51,12 @@ void ProgressSync::SyncEventFlag(uint32_t flagId, bool value) {
     peerMgr.BroadcastPacket(&packet.header);
 }
 
+void ProgressSync::ApplyRemoteEventFlag(uint32_t flagId, bool value) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    LOG_DEBUG("Applying remote event flag %u = %d", flagId, value);
+    m_eventFlags[flagId] = value;
+}
+
 bool ProgressSync::GetEventFlag(uint32_t flagId) {
     std::lock_guard<std::recursive_mutex> lock(m_mutex);
     auto it = m_eventFlags.find(flagId);
@@ -90,6 +96,17 @@ void ProgressSync::SyncBossDefeat(uint32_t bossId) {
     
     // TODO: Actually set the boss defeat flag in the game memory
     // This would require reverse engineering the boss flag system
+}
+
+void ProgressSync::ApplyRemoteBossDefeat(uint32_t bossId) {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    if (m_defeatedBosses.find(bossId) != m_defeatedBosses.end()) {
+        LOG_DEBUG("Remote boss %u already marked as defeated", bossId);
+        return;
+    }
+
+    LOG_INFO("Applying remote boss defeat: %u", bossId);
+    m_defeatedBosses.insert(bossId);
 }
 
 bool ProgressSync::IsBossDefeated(uint32_t bossId) {

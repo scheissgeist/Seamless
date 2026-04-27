@@ -24,6 +24,9 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+#include <mutex>
 
 using namespace DS2Coop::Hooks;
 using namespace DS2Coop::Utils;
@@ -33,10 +36,127 @@ using namespace DS2Coop::Addresses;
 // Winsock redirect state
 // ============================================================================
 static int (WSAAPI* g_originalConnect)(SOCKET s, const sockaddr* name, int namelen) = nullptr;
+static int (WSAAPI* g_originalSend)(SOCKET s, const char* buf, int len, int flags) = nullptr;
+static int (WSAAPI* g_originalRecv)(SOCKET s, char* buf, int len, int flags) = nullptr;
+static int (WSAAPI* g_originalCloseSocket)(SOCKET s) = nullptr;
+static int (WSAAPI* g_originalWSASend)(SOCKET s, LPWSABUF buffers, DWORD bufferCount,
+    LPDWORD bytesSent, DWORD flags, LPWSAOVERLAPPED overlapped,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE completionRoutine) = nullptr;
+static int (WSAAPI* g_originalWSARecv)(SOCKET s, LPWSABUF buffers, DWORD bufferCount,
+    LPDWORD bytesReceived, LPDWORD flags, LPWSAOVERLAPPED overlapped,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE completionRoutine) = nullptr;
 static bool g_gameOnline = false;
 static bool g_redirectActive = false;
 static std::string g_redirectIP = "127.0.0.1";
 static uint16_t g_redirectPort = 50031;
+static bool g_loginRedirectSeen = false;
+static bool g_bootHttpEmulated = false;
+static ULONGLONG g_hooksInstalledTick = 0;
+static std::unordered_set<uint32_t> g_retailServiceIps;
+static std::mutex g_fakeHttpMutex;
+
+struct FakeHttpSocketState {
+    std::string response;
+    size_t responseOffset = 0;
+    std::string request;
+};
+
+static std::unordered_map<SOCKET, FakeHttpSocketState> g_fakeHttpSockets;
+
+static bool IsPrivateIPv4(uint32_t addrNetworkOrder) {
+    uint32_t ip = ntohl(addrNetworkOrder);
+    uint8_t a = static_cast<uint8_t>((ip >> 24) & 0xFF);
+    uint8_t b = static_cast<uint8_t>((ip >> 16) & 0xFF);
+
+    if (a == 10 || a == 127) return true;
+    if (a == 192 && b == 168) return true;
+    if (a == 172 && b >= 16 && b <= 31) return true;
+    if (a == 169 && b == 254) return true;
+    return false;
+}
+
+static std::string BuildFakeBootHttpResponse() {
+    return
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/plain\r\n"
+        "Content-Length: 2\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "OK";
+}
+
+static void ResolveRetailServiceIps() {
+    g_retailServiceIps.clear();
+
+    char hostname[256] = {};
+    if (WideCharToMultiByte(CP_UTF8, 0, DS2_SERVER_HOSTNAME, -1,
+            hostname, sizeof(hostname), nullptr, nullptr) <= 0) {
+        LOG_WARNING("[NET] Could not convert retail DS2 hostname for DNS lookup");
+        return;
+    }
+
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+
+    addrinfo* result = nullptr;
+    if (getaddrinfo(hostname, "80", &hints, &result) != 0) {
+        LOG_WARNING("[NET] DNS lookup failed for retail DS2 hostname: %s", hostname);
+        return;
+    }
+
+    for (addrinfo* p = result; p; p = p->ai_next) {
+        if (p->ai_family != AF_INET) continue;
+        auto* addr = reinterpret_cast<sockaddr_in*>(p->ai_addr);
+        g_retailServiceIps.insert(addr->sin_addr.s_addr);
+
+        char ipStr[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &addr->sin_addr, ipStr, sizeof(ipStr));
+        LOG_INFO("[NET] Retail DS2 hostname resolves to %s", ipStr);
+    }
+
+    freeaddrinfo(result);
+}
+
+static bool ShouldEmulateBootHttp(const sockaddr_in* addr) {
+    if (!g_redirectActive || !addr) return false;
+    if (ntohs(addr->sin_port) != 80) return false;
+    if (g_loginRedirectSeen || g_bootHttpEmulated) return false;
+    if (IsPrivateIPv4(addr->sin_addr.s_addr)) return false;
+
+    ULONGLONG ageMs = GetTickCount64() - g_hooksInstalledTick;
+    if (ageMs > 45000) return false;
+
+    if (g_retailServiceIps.empty()) {
+        return false;
+    }
+
+    return g_retailServiceIps.find(addr->sin_addr.s_addr) != g_retailServiceIps.end();
+}
+
+static bool IsFakeHttpSocket(SOCKET s) {
+    std::lock_guard<std::mutex> lock(g_fakeHttpMutex);
+    return g_fakeHttpSockets.find(s) != g_fakeHttpSockets.end();
+}
+
+static int ConsumeFakeHttpResponse(SOCKET s, char* buf, int len) {
+    if (!buf || len <= 0) return 0;
+
+    std::lock_guard<std::mutex> lock(g_fakeHttpMutex);
+    auto it = g_fakeHttpSockets.find(s);
+    if (it == g_fakeHttpSockets.end()) return SOCKET_ERROR;
+
+    FakeHttpSocketState& state = it->second;
+    if (state.responseOffset >= state.response.size()) {
+        return 0; // EOF
+    }
+
+    int remaining = static_cast<int>(state.response.size() - state.responseOffset);
+    int toCopy = (len < remaining) ? len : remaining;
+    memcpy(buf, state.response.data() + state.responseOffset, toCopy);
+    state.responseOffset += toCopy;
+    return toCopy;
+}
 
 // ============================================================================
 // Hooked Winsock connect() — redirects FromSoft server to custom server
@@ -50,6 +170,17 @@ static int WSAAPI ConnectHook(SOCKET s, const sockaddr* name, int namelen) {
         inet_ntop(AF_INET, &addr->sin_addr, ipStr, sizeof(ipStr));
 
         LOG_INFO("[NET] Game connecting to %s:%u", ipStr, port);
+
+        if (ShouldEmulateBootHttp(addr)) {
+            std::lock_guard<std::mutex> lock(g_fakeHttpMutex);
+            FakeHttpSocketState fake{};
+            fake.response = BuildFakeBootHttpResponse();
+            g_fakeHttpSockets[s] = std::move(fake);
+            g_bootHttpEmulated = true;
+            g_gameOnline = true;
+            LOG_INFO("[NET] Emulating DS2 boot HTTP service check on %s:%u", ipStr, port);
+            return 0;
+        }
 
         // Redirect all game server connections (login=50031, auth=50000, game=50010+)
         if (g_redirectActive && (port == DS2_LOGIN_PORT || port == 50000 ||
@@ -66,13 +197,87 @@ static int WSAAPI ConnectHook(SOCKET s, const sockaddr* name, int namelen) {
             LOG_INFO("[NET] Connection redirected to %s:%u", newIp, port);
 
             g_gameOnline = true;
+            g_loginRedirectSeen = true;
         } else if (port == DS2_LOGIN_PORT) {
             LOG_INFO("[NET] Detected DS2 login server connection (port %u) — redirect OFF", DS2_LOGIN_PORT);
             g_gameOnline = true;
+            g_loginRedirectSeen = true;
         }
     }
 
     return g_originalConnect(s, name, namelen);
+}
+
+static int WSAAPI SendHook(SOCKET s, const char* buf, int len, int flags) {
+    if (IsFakeHttpSocket(s)) {
+        if (buf && len > 0) {
+            std::lock_guard<std::mutex> lock(g_fakeHttpMutex);
+            auto it = g_fakeHttpSockets.find(s);
+            if (it != g_fakeHttpSockets.end()) {
+                it->second.request.append(buf, len);
+                if (it->second.request.find("\r\n\r\n") != std::string::npos) {
+                    size_t lineEnd = it->second.request.find("\r\n");
+                    std::string line = it->second.request.substr(0, lineEnd);
+                    LOG_INFO("[NET] Boot HTTP request intercepted: %s", line.c_str());
+                }
+            }
+        }
+        return len;
+    }
+
+    return g_originalSend(s, buf, len, flags);
+}
+
+static int WSAAPI RecvHook(SOCKET s, char* buf, int len, int flags) {
+    if (IsFakeHttpSocket(s)) {
+        return ConsumeFakeHttpResponse(s, buf, len);
+    }
+
+    return g_originalRecv(s, buf, len, flags);
+}
+
+static int WSAAPI CloseSocketHook(SOCKET s) {
+    {
+        std::lock_guard<std::mutex> lock(g_fakeHttpMutex);
+        g_fakeHttpSockets.erase(s);
+    }
+
+    return g_originalCloseSocket(s);
+}
+
+static int WSAAPI WSASendHook(SOCKET s, LPWSABUF buffers, DWORD bufferCount,
+    LPDWORD bytesSent, DWORD flags, LPWSAOVERLAPPED overlapped,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE completionRoutine) {
+    if (IsFakeHttpSocket(s)) {
+        DWORD total = 0;
+        for (DWORD i = 0; i < bufferCount; i++) {
+            if (!buffers[i].buf || buffers[i].len == 0) continue;
+            total += buffers[i].len;
+        }
+        if (bytesSent) *bytesSent = total;
+        return 0;
+    }
+
+    return g_originalWSASend(s, buffers, bufferCount, bytesSent, flags, overlapped, completionRoutine);
+}
+
+static int WSAAPI WSARecvHook(SOCKET s, LPWSABUF buffers, DWORD bufferCount,
+    LPDWORD bytesReceived, LPDWORD flags, LPWSAOVERLAPPED overlapped,
+    LPWSAOVERLAPPED_COMPLETION_ROUTINE completionRoutine) {
+    if (IsFakeHttpSocket(s)) {
+        DWORD total = 0;
+        for (DWORD i = 0; i < bufferCount; i++) {
+            if (!buffers[i].buf || buffers[i].len == 0) continue;
+            int got = ConsumeFakeHttpResponse(s, buffers[i].buf, static_cast<int>(buffers[i].len));
+            if (got == SOCKET_ERROR) return SOCKET_ERROR;
+            total += static_cast<DWORD>(got);
+            if (got < static_cast<int>(buffers[i].len)) break;
+        }
+        if (bytesReceived) *bytesReceived = total;
+        return 0;
+    }
+
+    return g_originalWSARecv(s, buffers, bufferCount, bytesReceived, flags, overlapped, completionRoutine);
 }
 
 // ============================================================================
@@ -108,21 +313,87 @@ bool WinsockHooks::InstallHooks() {
         return true;
     }
 
+    void* sendAddr = GetProcAddress(ws2, "send");
+    void* recvAddr = GetProcAddress(ws2, "recv");
+    void* closeSocketAddr = GetProcAddress(ws2, "closesocket");
+    void* wsaSendAddr = GetProcAddress(ws2, "WSASend");
+    void* wsaRecvAddr = GetProcAddress(ws2, "WSARecv");
+
+    g_hooksInstalledTick = GetTickCount64();
+    g_loginRedirectSeen = false;
+    g_bootHttpEmulated = false;
+    ResolveRetailServiceIps();
+
     if (HookManager::GetInstance().InstallHook(
         connectAddr,
         reinterpret_cast<void*>(&ConnectHook),
         reinterpret_cast<void**>(&g_originalConnect)
     )) {
         LOG_INFO("  HOOKED Winsock connect()");
-        return true;
+    } else {
+        LOG_WARNING("  Failed to hook connect() (non-critical)");
     }
 
-    LOG_WARNING("  Failed to hook connect() (non-critical)");
+    if (sendAddr && HookManager::GetInstance().InstallHook(
+        sendAddr,
+        reinterpret_cast<void*>(&SendHook),
+        reinterpret_cast<void**>(&g_originalSend)
+    )) {
+        LOG_INFO("  HOOKED Winsock send()");
+    } else {
+        LOG_WARNING("  Failed to hook send() (boot HTTP emulation may not work)");
+    }
+
+    if (recvAddr && HookManager::GetInstance().InstallHook(
+        recvAddr,
+        reinterpret_cast<void*>(&RecvHook),
+        reinterpret_cast<void**>(&g_originalRecv)
+    )) {
+        LOG_INFO("  HOOKED Winsock recv()");
+    } else {
+        LOG_WARNING("  Failed to hook recv() (boot HTTP emulation may not work)");
+    }
+
+    if (closeSocketAddr && HookManager::GetInstance().InstallHook(
+        closeSocketAddr,
+        reinterpret_cast<void*>(&CloseSocketHook),
+        reinterpret_cast<void**>(&g_originalCloseSocket)
+    )) {
+        LOG_INFO("  HOOKED Winsock closesocket()");
+    } else {
+        LOG_WARNING("  Failed to hook closesocket()");
+    }
+
+    if (wsaSendAddr && HookManager::GetInstance().InstallHook(
+        wsaSendAddr,
+        reinterpret_cast<void*>(&WSASendHook),
+        reinterpret_cast<void**>(&g_originalWSASend)
+    )) {
+        LOG_INFO("  HOOKED Winsock WSASend()");
+    } else {
+        LOG_WARNING("  Failed to hook WSASend() (boot HTTP emulation may not work)");
+    }
+
+    if (wsaRecvAddr && HookManager::GetInstance().InstallHook(
+        wsaRecvAddr,
+        reinterpret_cast<void*>(&WSARecvHook),
+        reinterpret_cast<void**>(&g_originalWSARecv)
+    )) {
+        LOG_INFO("  HOOKED Winsock WSARecv()");
+    } else {
+        LOG_WARNING("  Failed to hook WSARecv() (boot HTTP emulation may not work)");
+    }
+
     return true;
 }
 
 void WinsockHooks::UninstallHooks() {
     LOG_INFO("Uninstalling Winsock hooks...");
+    std::lock_guard<std::mutex> lock(g_fakeHttpMutex);
+    g_fakeHttpSockets.clear();
+    g_retailServiceIps.clear();
+    g_loginRedirectSeen = false;
+    g_bootHttpEmulated = false;
 }
 
 // ============================================================================

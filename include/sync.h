@@ -18,11 +18,13 @@ public:
     
     // Event flags synchronization
     void SyncEventFlag(uint32_t flagId, bool value);
+    void ApplyRemoteEventFlag(uint32_t flagId, bool value);
     bool GetEventFlag(uint32_t flagId);
     void RequestEventFlagSync();
     
     // Boss defeat synchronization
     void SyncBossDefeat(uint32_t bossId);
+    void ApplyRemoteBossDefeat(uint32_t bossId);
     bool IsBossDefeated(uint32_t bossId);
     
     // Bonfire synchronization
