@@ -390,9 +390,44 @@ void PlayerSync::Update(float deltaTime) {
         }
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {
-        LOG_ERROR("PlayerSync::Update CRASHED (exception 0x%08X) — disabling sync",
-                  GetExceptionCode());
+        // A single fault used to disable sync permanently. Every individual memory read
+        // in here is already SEH-guarded and returns false on failure, so an exception
+        // reaching this handler is a transient condition — a pointer chain torn down
+        // mid-read during a loading screen or area transition, which is routine over a
+        // full playthrough. Killing position, state, phantom-timer and permission sync
+        // for the rest of the session because of one of those, with only a log line, is
+        // far worse than retrying. Back off and re-arm; give up only if it is relentless.
+        HandleUpdateFault(GetExceptionCode());
+    }
+}
+
+// Called from Update's exception handler. Kept separate because a function using
+// __try/__except cannot also hold objects that need unwinding.
+void PlayerSync::HandleUpdateFault(unsigned long code) {
+    const ULONGLONG now = GetTickCount64();
+
+    // Faults further apart than this are unrelated incidents, not a broken state.
+    constexpr ULONGLONG FAULT_WINDOW_MS = 10000;
+    constexpr int MAX_CONSECUTIVE_FAULTS = 10;
+
+    if (now - m_lastFaultMs > FAULT_WINDOW_MS) m_consecutiveFaults = 0;
+    m_lastFaultMs = now;
+    ++m_consecutiveFaults;
+    ++m_totalFaults;
+
+    if (m_consecutiveFaults >= MAX_CONSECUTIVE_FAULTS) {
+        LOG_ERROR("PlayerSync::Update faulted %d times in under %llus (exception 0x%08X) - "
+                  "disabling sync. Co-op position/state sync is now OFF for this session.",
+                  m_consecutiveFaults, FAULT_WINDOW_MS / 1000, code);
         m_initialized = false;
+        return;
+    }
+
+    // Only log the first of a burst; a per-frame fault would otherwise flood the log.
+    if (m_consecutiveFaults == 1) {
+        LOG_WARNING("PlayerSync::Update faulted (exception 0x%08X) - retrying. "
+                    "Usually a pointer chain torn down during a load. Total faults: %llu",
+                    code, (unsigned long long)m_totalFaults);
     }
 }
 

@@ -106,12 +106,13 @@ bool SeamlessCoopMod::Initialize() {
         Hooks::WinsockHooks::SetServerRedirect(m_config.server_ip, m_config.server_port);
 
         // Find the public key file — check next to the DLL, then in server dir
-        std::string keyPath = "ds2_server_public.key";
+        const std::string modDir = Utils::GetModuleDirectory();
+        std::string keyPath = modDir + "ds2_server_public.key";
         {
             std::ifstream testKey(keyPath);
             if (!testKey.good()) {
                 testKey.clear();
-                keyPath = "Saved/default/public.key";
+                keyPath = modDir + "Saved/default/public.key";
                 testKey.open(keyPath);
             }
             if (!testKey.good()) {
@@ -336,7 +337,7 @@ void SeamlessCoopMod::LoadConfig() {
     m_config = ModConfig{};
     const ModConfig defaults{};
 
-    std::ifstream configFile("ds2_seamless_coop.ini");
+    std::ifstream configFile(Utils::GetModuleDirectory() + "ds2_seamless_coop.ini");
     if (configFile.is_open()) {
         std::string line;
         while (std::getline(configFile, line)) {
@@ -391,7 +392,7 @@ void SeamlessCoopMod::LoadConfig() {
 }
 
 void SeamlessCoopMod::SaveConfig() {
-    std::ofstream configFile("ds2_seamless_coop.ini");
+    std::ofstream configFile(Utils::GetModuleDirectory() + "ds2_seamless_coop.ini");
     if (configFile.is_open()) {
         configFile << "# Dark Souls 2 Seamless Co-op Configuration\n\n";
         configFile << "enabled=true\n";

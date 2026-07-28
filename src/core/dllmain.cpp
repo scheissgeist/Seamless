@@ -53,7 +53,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     case DLL_PROCESS_ATTACH: {
         DisableThreadLibraryCalls(hModule);
 
-        Logger::GetInstance().Initialize(L"ds2_seamless_coop.log");
+        {
+            // Beside the DLL, not in the process CWD — see GetModuleDirectory().
+            const std::string dir = DS2Coop::Utils::GetModuleDirectory();
+            const std::string logPath = dir + "ds2_seamless_coop.log";
+            Logger::GetInstance().Initialize(std::wstring(logPath.begin(), logPath.end()));
+        }
 
         LOG_INFO("========================================");
         LOG_INFO("DLL_PROCESS_ATTACH - DLL IS LOADING!");

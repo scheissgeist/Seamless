@@ -169,22 +169,17 @@ Overlay& Overlay::GetInstance() {
 // Tiny persistent store for the last IP the user joined to. Saves trips
 // through the OSK every reconnect during testing.
 //
-// File lives next to the DLL. Using a relative path here would write to
-// the process CWD, which is C:\Program Files (x86)\Steam when Steam URI
-// launches DS2 — protected directory, fopen would fail silently.
+// File lives next to the DLL rather than in the process CWD.
+//
+// Correction (2026-07-28): this used to claim CWD is C:\Program Files (x86)\Steam
+// under a Steam URI launch. Measured — it is the Game folder, and the relative-path
+// log has always been written there successfully. The claim was wrong and an audit
+// inherited it as a real defect. Building from the module directory is still the
+// right call, because nothing guarantees CWD for the launcher exes or a manual run.
 static std::string GetLastIpPath() {
-    HMODULE hSelf = nullptr;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       (LPCSTR)&GetLastIpPath, &hSelf);
-    char buf[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameA(hSelf, buf, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return "last_join_ip.txt"; // best-effort fallback
-    std::string path(buf);
-    size_t slash = path.find_last_of("\\/");
-    if (slash != std::string::npos) path.resize(slash + 1);
-    path += "last_join_ip.txt";
-    return path;
+    const std::string dir = DS2Coop::Utils::GetModuleDirectory();
+    if (dir.empty()) return "last_join_ip.txt"; // best-effort fallback
+    return dir + "last_join_ip.txt";
 }
 
 static void LoadLastJoinIP(char* dst, size_t dstSize) {

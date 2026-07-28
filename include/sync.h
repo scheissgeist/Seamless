@@ -89,12 +89,22 @@ private:
     ~PlayerSync() = default;
     PlayerSync(const PlayerSync&) = delete;
     PlayerSync& operator=(const PlayerSync&) = delete;
-    
+
+    // Update()'s exception handler. Separate function because a routine using
+    // __try/__except cannot also hold objects requiring unwinding.
+    void HandleUpdateFault(unsigned long code);
+
     bool m_initialized = false;
     float m_positionSyncTimer = 0.0f;
     float m_stateSyncTimer = 0.0f;
     float m_phantomTimerRefresh = 0.0f;
-    
+
+    // Transient faults (a pointer chain torn down during a load) are retried; only a
+    // sustained burst disables sync.
+    unsigned long long m_lastFaultMs = 0;
+    unsigned long long m_totalFaults = 0;
+    int m_consecutiveFaults = 0;
+
     static constexpr float POSITION_SYNC_INTERVAL = 0.05f; // 20 times per second
     static constexpr float STATE_SYNC_INTERVAL = 0.5f;     // 2 times per second
 };

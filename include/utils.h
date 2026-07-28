@@ -92,6 +92,16 @@ public:
     static size_t GetModuleSize(const char* moduleName = nullptr);
 };
 
+// Directory containing THIS dll, with a trailing separator.
+//
+// Every file the mod reads or writes lives beside the DLL, so paths are built from
+// here rather than from the process CWD. CWD happens to be the game folder when Steam
+// launches DS2 by URI (measured 2026-07-28 -- an older comment in overlay.cpp claiming
+// it is Steam's own directory is wrong), but nothing guarantees that for the launcher
+// executables or a manual run, and a wrong CWD makes the log and ini silently land
+// somewhere else instead of failing loudly.
+std::string GetModuleDirectory();
+
 } // namespace DS2Coop::Utils
 
 // Logging macros
