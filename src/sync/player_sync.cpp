@@ -27,6 +27,20 @@ PlayerSync& PlayerSync::GetInstance() {
     return instance;
 }
 
+// DS2 SotFS team values (memory/ce_teamtype_finding.md, CE session 2026-04-02):
+// 0 = Host, 513 = White Phantom, 515 = Gold Sunbro, 1799 = Dark Spirit. 514 and 516
+// are adjacent phantom variants the game also sets. Anything else is not a team value
+// and is a sign we are looking at the wrong address.
+static bool IsKnownTeamType(uint16_t v) {
+    return v == 0 || v == 513 || v == 514 || v == 515 || v == 516 || v == 1799;
+}
+
+// The values we actively rewrite to Host. Host (0) needs no write; Dark Spirit is an
+// invasion state we deliberately leave alone.
+static bool IsPhantomTeamType(uint16_t v) {
+    return v == 513 || v == 514 || v == 515 || v == 516;
+}
+
 // ============================================================================
 // RETIRED — do not reinstate: NOPing the whole call to FUN_140191bb0 at
 // exe+0x44ef7b (E8 30 2C D4 FF).
@@ -711,6 +725,7 @@ void PlayerSync::EnableSummoning() {
     // ==========================================================================
     static uintptr_t s_teamTypeAddr = 0;
     static bool s_teamTypeLogged = false;
+    static bool s_teamTypeAmbiguousLogged = false;
     uint16_t teamTypeVal = 0xFFFF;
 
     if (s_teamTypeAddr != 0) {
@@ -718,7 +733,7 @@ void PlayerSync::EnableSummoning() {
             uint16_t val = 0;
             if (Memory::Read<uint16_t>(s_teamTypeAddr, &val)) {
                 teamTypeVal = val;
-                if (val == 513 || val == 514 || val == 515 || val == 516) {
+                if (IsPhantomTeamType(val)) {
                     Memory::Write<uint16_t>(s_teamTypeAddr, (uint16_t)0);
                     if (!s_teamTypeLogged) {
                         LOG_INFO("TeamType PATCHED to Host (was %u) at 0x%llX",
@@ -735,41 +750,102 @@ void PlayerSync::EnableSummoning() {
             s_teamTypeLogged = false;
         }
     } else {
-        __try {
-            uintptr_t searchBases[4] = {0};
-            int baseCount = 0;
-
-            uintptr_t pd = 0;
-            if (Memory::Read<uintptr_t>(gmImp + 0x38, &pd) && pd)
-                searchBases[baseCount++] = pd;
-
-            uintptr_t npm = 0;
-            if (Memory::Read<uintptr_t>(gmImp + 0x10, &npm) && npm) {
-                searchBases[baseCount++] = npm;
-                uintptr_t lp = 0;
-                if (Memory::Read<uintptr_t>(npm + 0x18, &lp) && lp)
-                    searchBases[baseCount++] = lp;
-            }
-
-            for (int b = 0; b < baseCount && s_teamTypeAddr == 0; b++) {
-                uintptr_t base = searchBases[b];
-                for (uintptr_t offset = 0; offset < 0x10000; offset += 2) {
+        // Resolution path A: the Bob Edition cheat-table pointer chain
+        //   NetSessionManager -> [+0x20] -> [+0x1E8] -> [+0xB0] -> +0x4D
+        // recorded in memory/ce_teamtype_finding.md. Deterministic, so if it
+        // resolves to a plausible team value we take it and never sweep.
+        if (netSession) {
+            __try {
+                uintptr_t p20 = 0, p1E8 = 0, pB0 = 0;
+                if (Memory::Read<uintptr_t>(netSession + Offsets::NetSession::PlayerPointer, &p20) && p20 &&
+                    Memory::Read<uintptr_t>(p20 + 0x1E8, &p1E8) && p1E8 &&
+                    Memory::Read<uintptr_t>(p1E8 + 0xB0, &pB0) && pB0) {
                     uint16_t val = 0;
-                    if (Memory::Read<uint16_t>(base + offset, &val) && val == 513) {
-                        Memory::Write<uint16_t>(base + offset, (uint16_t)0);
-                        uint16_t check = 0;
-                        Memory::Read<uint16_t>(base + offset, &check);
-                        if (check == 0) {
-                            s_teamTypeAddr = base + offset;
-                            LOG_INFO("TeamType FOUND at 0x%llX (base+0x%llX), set to 0",
-                                     (unsigned long long)s_teamTypeAddr,
-                                     (unsigned long long)offset);
-                            break;
-                        }
+                    // Accept only on a non-host team value. Zero would also be a "known"
+                    // value, but zero halfwords are everywhere in memory, so accepting one
+                    // would let a mis-resolved chain get cached and permanently stop the
+                    // sweep from finding the real field. A host needs no patch anyway, so
+                    // there is nothing lost by waiting until the value turns phantom.
+                    if (Memory::Read<uint16_t>(pB0 + 0x4D, &val) &&
+                        IsKnownTeamType(val) && val != 0) {
+                        s_teamTypeAddr = pB0 + 0x4D;
+                        LOG_INFO("TeamType resolved via CT pointer chain at 0x%llX (value %u)",
+                                 (unsigned long long)s_teamTypeAddr, val);
                     }
                 }
+            } __except(EXCEPTION_EXECUTE_HANDLER) {}
+        }
+
+        // Resolution path B: value sweep, used only if the chain did not resolve.
+        //
+        // This previously wrote 0 to the FIRST halfword it found holding 513 and then
+        // accepted the address if the write stuck. That test cannot tell TeamType from
+        // any other writable halfword that happens to hold 513 -- a soul count, an item
+        // quantity, a timer -- and it corrupted whatever it hit before anyone could know
+        // what it was. Now the sweep only observes: a candidate must hold 513 on two
+        // consecutive passes AND be the only such address in the window before we write
+        // to it. Ambiguity is reported, not resolved by picking the first hit.
+        if (s_teamTypeAddr == 0) {
+            static uintptr_t s_candidate = 0;
+            static int s_candidateHits = 0;
+
+            uintptr_t found = 0;
+            int foundCount = 0;
+
+            __try {
+                uintptr_t searchBases[4] = {0};
+                int baseCount = 0;
+
+                uintptr_t pd = 0;
+                if (Memory::Read<uintptr_t>(gmImp + 0x38, &pd) && pd)
+                    searchBases[baseCount++] = pd;
+
+                uintptr_t npm = 0;
+                if (Memory::Read<uintptr_t>(gmImp + 0x10, &npm) && npm) {
+                    searchBases[baseCount++] = npm;
+                    uintptr_t lp = 0;
+                    if (Memory::Read<uintptr_t>(npm + 0x18, &lp) && lp)
+                        searchBases[baseCount++] = lp;
+                }
+
+                for (int b = 0; b < baseCount; b++) {
+                    uintptr_t base = searchBases[b];
+                    for (uintptr_t offset = 0; offset < 0x10000; offset += 2) {
+                        uint16_t val = 0;
+                        if (Memory::Read<uint16_t>(base + offset, &val) && val == 513) {
+                            if (foundCount == 0) found = base + offset;
+                            ++foundCount;
+                            if (foundCount > 1) break; // ambiguous; no need to keep counting
+                        }
+                    }
+                    if (foundCount > 1) break;
+                }
+            } __except(EXCEPTION_EXECUTE_HANDLER) {}
+
+            if (foundCount == 1) {
+                if (found == s_candidate) {
+                    if (++s_candidateHits >= 2) {
+                        s_teamTypeAddr = found;
+                        LOG_INFO("TeamType accepted at 0x%llX (unique 513 halfword, stable across "
+                                 "%d passes)", (unsigned long long)s_teamTypeAddr, s_candidateHits);
+                    }
+                } else {
+                    s_candidate = found;
+                    s_candidateHits = 1;
+                    LOG_DEBUG("TeamType candidate 0x%llX seen once; waiting for confirmation",
+                              (unsigned long long)found);
+                }
+            } else {
+                if (foundCount > 1 && !s_teamTypeAmbiguousLogged) {
+                    LOG_WARNING("TeamType sweep found multiple halfwords holding 513 - cannot tell "
+                                "which is TeamType, so writing none. Phantom permissions stay "
+                                "unpatched rather than corrupting an unrelated field.");
+                    s_teamTypeAmbiguousLogged = true;
+                }
+                s_candidate = 0;
+                s_candidateHits = 0;
             }
-        } __except(EXCEPTION_EXECUTE_HANDLER) {}
+        }
     }
 
     // ==========================================================================
