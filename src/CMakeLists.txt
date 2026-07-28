@@ -12,6 +12,7 @@ add_library(ds2_seamless_coop SHARED
     utils/logger.cpp
     utils/memory.cpp
     utils/pattern_scanner.cpp
+    utils/patch_registry.cpp
     utils/address_resolver.cpp
     ui/overlay.cpp
     ui/renderer.cpp

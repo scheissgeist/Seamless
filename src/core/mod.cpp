@@ -16,6 +16,7 @@
 #include "../../include/ui.h"
 #include "../../include/utils.h"
 #include "../../include/address_resolver.h"
+#include "../../include/patch_registry.h"
 #include <fstream>
 #include <chrono>
 #include <stdexcept>
@@ -233,6 +234,7 @@ void SeamlessCoopMod::Shutdown(bool underLoaderLock) {
 
     // Signal every loop to stop. Threads observe this flag and exit on their own.
     m_initialized = false;
+    Utils::g_shutdownUnderLoaderLock = underLoaderLock;
 
     // Under the loader lock (DllMain), a thread cannot finish terminating — LdrShutdownThread
     // needs the same lock we are holding — so waiting on one is a deadlock, and freeing
@@ -289,8 +291,14 @@ bool SeamlessCoopMod::DetectGameVersion() {
     }
 
     LOG_INFO("  Module base: 0x%p", reinterpret_cast<void*>(baseAddress));
-    m_gameVersion = GameVersion::SteamLatest;
-    LOG_INFO("  Assuming Steam latest version");
+
+    // Identify the binary from its PE headers at boot, so every log records which build
+    // it ran against. This used to be an unconditional "assume Steam latest", which meant
+    // a game update would land our fixed RVAs on whatever instructions had moved there.
+    // PatchRegistry now gates all fixed-address writes on this.
+    auto& registry = Utils::PatchRegistry::GetInstance();
+    registry.IdentifyModule();
+    m_gameVersion = registry.IsKnownVersion() ? GameVersion::SteamLatest : GameVersion::Unknown;
 
     return true;
 }

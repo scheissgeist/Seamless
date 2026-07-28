@@ -13,6 +13,7 @@
 #include "../../include/address_resolver.h"
 #include "../../include/hooks.h"
 #include "../../include/pattern_scanner.h"
+#include "../../include/patch_registry.h"
 #include "../../include/utils.h"
 #include <chrono>
 #include <cfloat>
@@ -27,54 +28,19 @@ PlayerSync& PlayerSync::GetInstance() {
 }
 
 // ============================================================================
-// NOP the boss-kill phantom return call in the exe.
+// RETIRED — do not reinstate: NOPing the whole call to FUN_140191bb0 at
+// exe+0x44ef7b (E8 30 2C D4 FF).
 //
-// Ghidra analysis (2026-04-04):
-//   FUN_14044ef30 is the event dispatch. Line 12 calls FUN_140191bb0
-//   which creates EventPhantomReturn objects and sends all phantoms home.
-//   The CALL instruction is at exe+0x44ef7b (5 bytes: e8 30 2c d4 ff).
-//   NOPing it prevents the game from dismissing phantoms on boss death.
+// It stopped boss kills dismissing phantoms, but FUN_140191bb0's epilogue sets a
+// completion flag at [RSI+0x24] that the death state machine waits on, so skipping
+// the call left the player permanently dead-but-not-respawning with the pause menu
+// unable to open. Disabled in 4c06d1a, superseded by PatchPhantomDismissalLoops
+// below, which NOPs only the per-phantom calls *inside* that function so the
+// epilogue still runs.
+//
+// tools/ghidra_phantom_return_results.txt still labels 0x44EF7B "<-- CURRENT NOP".
+// That annotation is stale; the live sites are 0x191C87 and 0x191D17.
 // ============================================================================
-static void PatchPhantomReturnOnBossKill() {
-    uintptr_t exeBase = (uintptr_t)GetModuleHandle(nullptr);
-    uintptr_t callAddr = exeBase + 0x44ef7b;
-
-    // Verify the bytes match the expected CALL instruction
-    uint8_t expected[] = { 0xe8, 0x30, 0x2c, 0xd4, 0xff };
-    uint8_t actual[5] = {};
-
-    __try {
-        memcpy(actual, (void*)callAddr, 5);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        LOG_ERROR("PatchPhantomReturn: cannot read exe at 0x%llX", callAddr);
-        return;
-    }
-
-    if (memcmp(actual, expected, 5) != 0) {
-        // Bytes don't match — might be a different exe version or already patched
-        LOG_WARNING("PatchPhantomReturn: bytes at exe+0x44ef7b don't match expected CALL "
-                    "(got %02X %02X %02X %02X %02X, expected e8 30 2c d4 ff) — skipping",
-                    actual[0], actual[1], actual[2], actual[3], actual[4]);
-        // Check if already NOPed
-        uint8_t nops[] = { 0x90, 0x90, 0x90, 0x90, 0x90 };
-        if (memcmp(actual, nops, 5) == 0) {
-            LOG_INFO("PatchPhantomReturn: already patched (NOPs)");
-        }
-        return;
-    }
-
-    // Make the page writable, write NOPs, restore protection
-    DWORD oldProtect = 0;
-    if (!VirtualProtect((void*)callAddr, 5, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-        LOG_ERROR("PatchPhantomReturn: VirtualProtect failed (error %u)", GetLastError());
-        return;
-    }
-
-    memset((void*)callAddr, 0x90, 5);  // 5x NOP
-    VirtualProtect((void*)callAddr, 5, oldProtect, &oldProtect);
-
-    LOG_INFO("PatchPhantomReturn: PATCHED exe+0x44ef7b — boss kill will no longer dismiss phantoms");
-}
 
 // ============================================================================
 // NOP the per-phantom dismissal CALLs inside FUN_140191bb0.
@@ -111,58 +77,28 @@ static void PatchPhantomReturnOnBossKill() {
 //
 // Confirmed by ghidra_phantom_return_results.txt (Apr 6 run).
 // ============================================================================
+//
+// The rel32 operands below are the real encodings, read out of the shipped
+// DarkSoulsII.exe on 2026-07-28 (TimeDateStamp 0x6322EF1D):
+//   exe+0x191C87: E8 84 E7 FF FF  -> CALL 0x140190410
+//   exe+0x191D17: E8 84 C1 FF FF  -> CALL 0x14018DEA0
+// This used to verify only the E8 opcode, which meant any unrelated CALL that
+// moved into these addresses in a game update would pass the check and get five
+// bytes NOPed out from under it. PatchRegistry now compares the whole instruction
+// and refuses to write on a mismatch.
 static void PatchPhantomDismissalLoops() {
-    uintptr_t exeBase = (uintptr_t)GetModuleHandle(nullptr);
+    static const uint8_t kLoop1Expected[5] = { 0xE8, 0x84, 0xE7, 0xFF, 0xFF };
+    static const uint8_t kLoop2Expected[5] = { 0xE8, 0x84, 0xC1, 0xFF, 0xFF };
+    static const uint8_t kNop5[5]          = { 0x90, 0x90, 0x90, 0x90, 0x90 };
 
-    struct PatchSite {
-        const char* label;
-        uintptr_t offset;
+    const DS2Coop::Utils::PatchSpec sites[] = {
+        { "dismissal loop1 (CALL FUN_140190410)", 0x191C87, kLoop1Expected, kNop5, 5 },
+        { "dismissal loop2 (CALL FUN_14018DEA0)", 0x191D17, kLoop2Expected, kNop5, 5 },
     };
 
-    PatchSite sites[] = {
-        { "loop1 dismissal", 0x191c87 },  // CALL FUN_140190410
-        { "loop2 dismissal", 0x191d17 },  // CALL FUN_14018dea0
-    };
-
-    for (auto& site : sites) {
-        uintptr_t addr = exeBase + site.offset;
-        uint8_t actual[5] = {};
-
-        __try {
-            memcpy(actual, (void*)addr, 5);
-        } __except(EXCEPTION_EXECUTE_HANDLER) {
-            LOG_ERROR("PatchDismissal: cannot read exe at 0x%llX (%s)", addr, site.label);
-            continue;
-        }
-
-        // Already-patched check (5x NOP)
-        uint8_t nops[] = { 0x90, 0x90, 0x90, 0x90, 0x90 };
-        if (memcmp(actual, nops, 5) == 0) {
-            LOG_INFO("PatchDismissal: %s at exe+0x%llX already NOPed", site.label, site.offset);
-            continue;
-        }
-
-        // Verify first byte is a near CALL (E8). We don't verify the
-        // full 4-byte offset because Ghidra base relocation may differ
-        // from runtime — but the opcode E8 is the discriminator.
-        if (actual[0] != 0xe8) {
-            LOG_WARNING("PatchDismissal: %s at exe+0x%llX expected CALL (E8), got %02X — skipping",
-                        site.label, site.offset, actual[0]);
-            continue;
-        }
-
-        DWORD oldProtect = 0;
-        if (!VirtualProtect((void*)addr, 5, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-            LOG_ERROR("PatchDismissal: VirtualProtect failed at 0x%llX (error %u)",
-                      addr, GetLastError());
-            continue;
-        }
-
-        memset((void*)addr, 0x90, 5);
-        VirtualProtect((void*)addr, 5, oldProtect, &oldProtect);
-
-        LOG_INFO("PatchDismissal: PATCHED %s at exe+0x%llX (NOPed dismissal call)",
-                 site.label, site.offset);
+    auto& registry = DS2Coop::Utils::PatchRegistry::GetInstance();
+    for (const auto& site : sites) {
+        registry.Apply(site);
     }
 }
 
@@ -175,73 +111,26 @@ static void PatchPhantomDismissalLoops() {
 //   The 0x03 byte at exe+0x6ab0b9 is the player cap.
 //   Changing it to 0x06 allows up to 6 players.
 // ============================================================================
+// Both instructions read out of the shipped exe on 2026-07-28, which is also the
+// first direct corroboration of these two RVAs — the comment above cites a Ghidra
+// run whose output was never committed, so until now the addresses were sourced
+// only from that claim.
+//   exe+0x6AB0B6: C7 45 C3 03 00 00 00  MOV dword ptr [RBP-0x3D], 3
+//   exe+0x6AB15B: C7 43 1C 03 00 00 00  MOV dword ptr [RBX+0x1C], 3
 static void PatchPlayerCap() {
-    uintptr_t exeBase = (uintptr_t)GetModuleHandle(nullptr);
-    // The full instruction is: c7 45 c3 03 00 00 00
-    // We verify the full 7 bytes but only change the 03 to 06
-    uintptr_t instrAddr = exeBase + 0x6ab0b6;
+    static const uint8_t kLocalExpected[7]    = { 0xC7, 0x45, 0xC3, 0x03, 0x00, 0x00, 0x00 };
+    static const uint8_t kLocalReplacement[7] = { 0xC7, 0x45, 0xC3, 0x06, 0x00, 0x00, 0x00 };
+    static const uint8_t kMsgExpected[7]      = { 0xC7, 0x43, 0x1C, 0x03, 0x00, 0x00, 0x00 };
+    static const uint8_t kMsgReplacement[7]   = { 0xC7, 0x43, 0x1C, 0x06, 0x00, 0x00, 0x00 };
 
-    uint8_t expected[] = { 0xc7, 0x45, 0xc3, 0x03, 0x00, 0x00, 0x00 };
-    uint8_t actual[7] = {};
+    const DS2Coop::Utils::PatchSpec sites[] = {
+        { "player cap local_6c 3->6", 0x6AB0B6, kLocalExpected, kLocalReplacement, 7 },
+        { "player cap protobuf MaxPlayers 3->6", 0x6AB15B, kMsgExpected, kMsgReplacement, 7 },
+    };
 
-    __try {
-        memcpy(actual, (void*)instrAddr, 7);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        LOG_ERROR("PatchPlayerCap: cannot read exe at 0x%llX", instrAddr);
-        return;
-    }
-
-    if (memcmp(actual, expected, 7) != 0) {
-        // Check if already patched (03 -> 06)
-        uint8_t patched[] = { 0xc7, 0x45, 0xc3, 0x06, 0x00, 0x00, 0x00 };
-        if (memcmp(actual, patched, 7) == 0) {
-            LOG_INFO("PatchPlayerCap: already patched (cap=6)");
-            return;
-        }
-        LOG_WARNING("PatchPlayerCap: bytes at exe+0x6ab0b6 don't match expected "
-                    "(got %02X %02X %02X %02X %02X %02X %02X) - skipping",
-                    actual[0], actual[1], actual[2], actual[3],
-                    actual[4], actual[5], actual[6]);
-        return;
-    }
-
-    DWORD oldProtect = 0;
-    if (!VirtualProtect((void*)instrAddr, 7, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-        LOG_ERROR("PatchPlayerCap: VirtualProtect failed (error %u)", GetLastError());
-        return;
-    }
-
-    // Change 0x03 to 0x06 at the immediate value position
-    *((uint8_t*)(instrAddr + 3)) = 0x06;
-    VirtualProtect((void*)instrAddr, 7, oldProtect, &oldProtect);
-
-    LOG_INFO("PatchPlayerCap: PATCHED exe+0x6ab0b9 (local_6c 3->6)");
-
-    // Second patch: the 0x3 written into the protobuf message struct at [RBX+0x1c]
-    // 1406ab15b: c7 43 1c 03 00 00 00  MOV dword ptr [RBX+0x1c], 0x3
-    uintptr_t msgAddr = exeBase + 0x6ab15b;
-    uint8_t expected2[] = { 0xc7, 0x43, 0x1c, 0x03, 0x00, 0x00, 0x00 };
-    uint8_t actual2[7] = {};
-
-    __try {
-        memcpy(actual2, (void*)msgAddr, 7);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        LOG_WARNING("PatchPlayerCap: cannot read second patch addr 0x%llX", msgAddr);
-        return;
-    }
-
-    if (memcmp(actual2, expected2, 7) == 0) {
-        DWORD oldProtect2 = 0;
-        VirtualProtect((void*)msgAddr, 7, PAGE_EXECUTE_READWRITE, &oldProtect2);
-        *((uint8_t*)(msgAddr + 3)) = 0x06;
-        VirtualProtect((void*)msgAddr, 7, oldProtect2, &oldProtect2);
-        LOG_INFO("PatchPlayerCap: PATCHED exe+0x6ab15e ([RBX+0x1c] 3->6) - protobuf MaxPlayers=6");
-    } else {
-        uint8_t patched2[] = { 0xc7, 0x43, 0x1c, 0x06, 0x00, 0x00, 0x00 };
-        if (memcmp(actual2, patched2, 7) == 0)
-            LOG_INFO("PatchPlayerCap: second patch already applied");
-        else
-            LOG_WARNING("PatchPlayerCap: second patch bytes mismatch at exe+0x6ab15b - skipping");
+    auto& registry = DS2Coop::Utils::PatchRegistry::GetInstance();
+    for (const auto& site : sites) {
+        registry.Apply(site);
     }
 }
 
@@ -266,10 +155,16 @@ bool PlayerSync::Initialize() {
     // PatchPhantomDismissalLoops() instead NOPs only the per-phantom
     // dismissal CALLs inside FUN_140191bb0's two iteration loops, so
     // the function still runs to completion and sets the flag.
+    // Identify the binary before writing to it. On an unrecognised build every
+    // fixed-address patch below is skipped rather than applied blind.
+    DS2Coop::Utils::PatchRegistry::GetInstance().IdentifyModule();
+
     PatchPhantomDismissalLoops();
 
     // Increase player cap from 3 to 6
     PatchPlayerCap();
+
+    DS2Coop::Utils::PatchRegistry::GetInstance().LogApplied();
 
     m_initialized = true;
     LOG_INFO("Player sync initialized");
@@ -279,6 +174,15 @@ bool PlayerSync::Initialize() {
 void PlayerSync::Shutdown() {
     if (!m_initialized) return;
     LOG_INFO("Shutting down player sync...");
+
+    // Put the exe back the way we found it. Skipped on the DllMain path, where the
+    // process is going away anyway and touching code pages a game thread may still
+    // be executing is the more dangerous option.
+    if (!DS2Coop::Utils::g_shutdownUnderLoaderLock) {
+        const size_t restored = DS2Coop::Utils::PatchRegistry::GetInstance().RestoreAll();
+        if (restored) LOG_INFO("PlayerSync: restored %zu exe patch(es)", restored);
+    }
+
     m_initialized = false;
 }
 
