@@ -370,13 +370,43 @@ static void OnPhantomJoined() {
     DS2Coop::Session::SessionManager::GetInstance().AddPlayer(phantomId, nameBuf);
 }
 
+// Removes a game-detected phantom from the session list.
+//
+// The message does not tell us WHICH phantom left, and the IDs these entries carry are
+// synthetic placeholders minted in OnPhantomJoined (the real one is not available at
+// that point either), so with 2+ phantoms connected we cannot correlate the leave to a
+// specific entry and simply drop the first non-local one.
+//
+// Scope of that, checked 2026-07-28: these entries are display-only. They feed the
+// overlay player list (overlay.cpp) and the HUD count (renderer.cpp) and nothing else --
+// player_sync only ever looks itself up by local ID, and genuinely P2P-connected peers
+// are removed by their real ID via packet_handler and peer_manager. So the failure is a
+// wrong NAME disappearing from the HUD, not a desynced session.
+//
+// Proper fix is to parse the leaving player's steam_id out of the protobuf message and
+// match on it. That needs the message layout established against a live multi-phantom
+// session; guessing a field offset here would be worse than the current behaviour.
 static void OnPhantomLeft() {
-    LOG_INFO("[SEAMLESS] Phantom left world — removing from session");
     auto& sm = DS2Coop::Session::SessionManager::GetInstance();
     auto players = sm.GetPlayers();
     uint64_t localId = sm.GetLocalPlayerId();
+
+    int remoteCount = 0;
+    for (const auto& p : players) {
+        if (p.playerId != localId) ++remoteCount;
+    }
+
     for (const auto& p : players) {
         if (p.playerId != localId) {
+            if (remoteCount > 1) {
+                LOG_WARNING("[SEAMLESS] Phantom left world, but %d phantoms are connected and "
+                            "the message does not identify which. Removing '%s' - the HUD list "
+                            "may now show the wrong name. Session itself is unaffected.",
+                            remoteCount, p.playerName.c_str());
+            } else {
+                LOG_INFO("[SEAMLESS] Phantom left world — removing '%s' from session",
+                         p.playerName.c_str());
+            }
             sm.RemovePlayer(p.playerId);
             break;
         }
