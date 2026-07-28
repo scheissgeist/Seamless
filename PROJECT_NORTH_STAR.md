@@ -84,11 +84,20 @@ In order — each is unblocked and needs no decision:
 2. Run `tools/ghidra_respawn_finder.py`; triage for a function that writes `[reg+0x16C]` **and**
    appears in the `exe+0x17DC40` callgraph. Unblocks true in-world respawn. *(Sean's hands — Ghidra)*
 3. Rotate the BATCOMPUTER password; decide public-vs-private for the repo. *(Sean's hands)*
-4. Rewrite `README.md` / `PROCESS.md` to describe the custom-server architecture the code actually uses.
-5. Exe fingerprint + full-byte verify on the dismissal patch (review §4.1, §4.2).
 
-Done 2026-07-28: the three crash bugs (`_TRUNCATE`, `stoi` guards, loader-lock shutdown), the
-devloop `verify_keys` gate, the `tail_logs` truncation reset, and the environment repair.
+Two things to watch in the log during that first session, because neither has executed yet:
+- `PatchRegistry: '<name>' PATCHED at exe+0x...` — four lines expected on session create. A
+  `MISMATCH` line means the exe changed and that patch was correctly refused.
+- `TeamType resolved via CT pointer chain` — the deterministic path. If instead you see
+  `TeamType accepted at ...` the sweep fallback ran, and if you see the ambiguity warning
+  then nothing was written and phantom permissions are unpatched.
+
+Done 2026-07-28: the three crash bugs (`_TRUNCATE`, `stoi` guards, loader-lock shutdown);
+the environment repair; `PatchRegistry` (exe fingerprint gate, full-instruction verify,
+rollback, single audit point); TeamType no longer writing to unidentified memory; devloop
+`verify_keys` gate, launch verification and honest `stage_dist`; `tail_logs` truncation
+reset; README/PROCESS/CODE_REVIEW/HANDOFF/CHANGELOG corrections; password masking; RSA
+key-slot overrun guard.
 
 ## Where state lives
 

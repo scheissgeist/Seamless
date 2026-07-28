@@ -166,6 +166,131 @@ Other post-move facts:
 - Tailscale reports the two machines connected **directly** (`192.168.0.154:41641`) rather than
   via a relay, so routing is local-LAN speed despite using Tailscale addressing.
 
+---
+
+## Session 2 — 10:35 PDT (automog)
+
+Sean said `2`. No `docs/AI_CHANNEL.md` exists (solo repo), tree was clean, so this went
+straight to the next slices. Everything below is work that did **not** need Sean's hands;
+the three items that do are unchanged and listed in Open threads.
+
+### Patch safety — `PatchRegistry` (commit `00e7dd7`)
+
+Four audit findings closed by one system rather than four separate patches. New
+`include/patch_registry.h` + `src/utils/patch_registry.cpp` replace three open-coded
+verify/protect/write routines.
+
+- **Version gate.** `DetectGameVersion()` hardcoded `SteamLatest` with no hash, timestamp
+  or size check. Now the PE `TimeDateStamp` + `SizeOfImage` are read at boot and every
+  fixed-address write is refused on an unrecognised build, with a warning naming what goes
+  inactive as a result.
+- **Full-instruction verify.** The dismissal patch checked only the `E8` opcode before
+  NOPing five bytes.
+- **Rollback.** Original bytes recorded per site, restored on shutdown — skipped under the
+  loader lock via the new `g_shutdownUnderLoaderLock` flag.
+- **One audit point.** All exe writes funnel through `Apply()` and are enumerated in the log.
+
+**Byte sequences are now sourced, not inherited.** The previous comments cited a Ghidra run
+whose output file was never committed. All four were read out of the shipped binary via a PE
+parse, then re-read **from the running process** to rule out SteamStub rewriting `.text` at
+load (the `.bind` section is present, so this was a live risk — a stricter check that
+mismatched would have *disabled* patches the loose check allowed):
+
+| RVA | bytes | meaning |
+|---|---|---|
+| `0x191C87` | `E8 84 E7 FF FF` | `CALL 0x140190410` |
+| `0x191D17` | `E8 84 C1 FF FF` | `CALL 0x14018DEA0` |
+| `0x6AB0B6` | `C7 45 C3 03 00 00 00` | `MOV [RBP-0x3D], 3` |
+| `0x6AB15B` | `C7 43 1C 03 00 00 00` | `MOV [RBX+0x1C], 3` |
+
+Live bytes matched on-disk bytes at every site. This is also the **first committed evidence
+for the two player-cap RVAs**, which review §7 flagged as having none.
+
+Known-good fingerprint: `TimeDateStamp 0x6322EF1D`, `SizeOfImage 0x1D76000`, sha256
+`0045931b8914504531b7864a9488d396dc50cbaf524964016e1d69c3d1173131`.
+
+Retired `PatchPhantomReturnOnBossKill` deleted, replaced by a note on why it must not be
+reinstated and a flag that `tools/ghidra_phantom_return_results.txt:187` still mislabels
+`0x44EF7B` as "CURRENT NOP".
+
+### TeamType no longer writes to unidentified memory (commit `9a175bf`)
+
+The sweep wrote 0 to the **first** halfword holding 513 and accepted the address if the
+write stuck — a test any writable halfword holding 513 passes identically (a soul count, an
+item quantity, a timer), with the write landing before anything knew what it hit.
+
+- Primary path is now the Bob Edition CT pointer chain from
+  `memory/ce_teamtype_finding.md`: `NetSessionManager → [+0x20] → [+0x1E8] → [+0xB0] → +0x4D`.
+- Accepted only on a **non-host** value. Zero is a valid team value but zero halfwords are
+  everywhere; accepting one would let a mis-resolved chain get cached and permanently stop
+  the sweep from finding the real field. A host needs no patch, so nothing is lost waiting.
+- The sweep fallback is observe-only until confident: a candidate must hold 513 on two
+  consecutive passes **and** be the only such halfword in the window. Multiple hits are
+  logged as ambiguous and **nothing is written**.
+
+**Not verified** — both paths need a live phantom session. The chain is transcribed from a
+117-day-old note that itself says to re-verify. Failure mode is now "no patch applied"
+rather than "unknown memory corrupted", so it is strictly safer either way.
+
+### Dev loop reports failure instead of assuming success (commit `6ac03a3`)
+
+- `stage_dist.bat` suppressed all three copy results and printed unconditional success, so a
+  locked destination left a stale DLL in `dist/` that then went to both PCs. Now checks each
+  copy, names failures, exits non-zero, and prints the staged DLL's timestamp and size.
+  Failure path proven by injecting a bad destination → `FAILED to stage: joiner`, exit 1.
+- New `verify_launch.bat`, called at the end of `devloop`: polls both logs for the mod's own
+  completion banner and reports PASS/FAIL per machine. `devloop` previously fired two Steam
+  URIs and declared success.
+
+**Caught during testing:** `verify_launch` reported "PC1 mod ready" while the game was not
+running — it matched a banner left in the log by an earlier session. That is the same
+stale-read failure this whole session has been unwinding, in a checker written to detect it.
+PC1 is now cross-checked against the live process. Both paths driven: FAIL with nothing
+running, PASS at 6s once DS2 was actually up.
+
+Also worth recording: a `stage_dist` failure test initially showed an empty failure label,
+and the cause was **my test harness**, not the script — the injected path contained `\nope`
+which became a line break and truncated the argument. Rule 22 in practice.
+
+### Docs corrected (commit `9224081`)
+
+- **README rewritten.** It told users to drop two files and forward UDP 27015, and said the
+  mod uses FromSoftware's servers. Now documents the ds3os server, the shared
+  `ds2_server_public.key`, separate host/joiner installs, the real ports (TCP
+  50000/50005/50031 + UDP 27015), a not-release-ready status banner, and the
+  unknown-exe-build behaviour. Recommends a mesh VPN because a DHCP lease has silently
+  broken login twice.
+- `PROCESS.md` — "we don't run a custom server" marked superseded at both occurrences.
+- `CODE_REVIEW.md` — banner noting its block list is the wide one that broke death/respawn.
+- `HANDOFF_2026_04_06.md` — finally got the correction its own session log requested in
+  April: the port-80 theory was wrong, the cause was an RSA key mismatch.
+- `CHANGELOG.md` — covers everything since February.
+
+### Smaller safety fixes (commit `d27a3fd`)
+
+- Both overlay password fields were rendering in cleartext while IPs beside them are hidden
+  for streamer safety. Now `ImGuiInputTextFlags_Password`.
+- `PatchRSAKey` used `patchLen = max(copyLen, originalLen)`, so a PEM longer than the
+  426-char original overwrote adjacent module data. Now refuses and logs. Verified the guard
+  does **not** fire on the real key — "RSA key patching complete" still appears.
+
+### Verification performed this session
+
+- `build.bat` clean on every iteration; final build staged 843,776 bytes at 11:11.
+- Game launched four times to drive changes rather than read them. Confirmed in-log:
+  `PatchRegistry: DarkSoulsII.exe TimeDateStamp=0x6322EF1D SizeOfImage=0x1D76000 -> KNOWN build`,
+  hostname patching complete, RSA key patching complete.
+- Live-process memory read confirmed all four patch sites match expectations at runtime.
+- `devloop.bat nolaunch` full pass, exit 0, both machines deployed.
+- All 19 `.bat` files confirmed still pure CRLF after editing (`.gitattributes` holding).
+- `verify_launch` and `stage_dist` failure paths both driven, not assumed.
+
+### Still not verified
+
+`PatchRegistry::Apply()` runs on session create, so it has not executed yet — only
+`IdentifyModule()` has. The TeamType paths need a live phantom. Both will first exercise
+during the two-PC session, and both log clearly when they do.
+
 ## Open threads
 
 ### Ready to run — needs both PCs and a human at the controls
