@@ -583,7 +583,19 @@ bool ServerRedirect::PatchRSAKey(const std::string& newPublicKey) {
             // Copy new key over old key (ds3os just does a straight memcpy)
             size_t copyLen = newPublicKey.size() + 1;
             size_t originalLen = strlen(originalKey) + 1;
-            size_t patchLen = copyLen > originalLen ? copyLen : originalLen;
+
+            // Refuse to write past the original key's extent. patchLen used to be
+            // max(copyLen, originalLen), so a longer PEM silently overwrote whatever
+            // followed the key in the module. Same-modulus RSA keys are the same length,
+            // so a longer one means the wrong file, not a bigger key.
+            if (copyLen > originalLen) {
+                LOG_ERROR("[REDIRECT] Replacement key is %zu bytes but the slot is only %zu. "
+                          "Refusing to patch - this is not a matching DS2 server key.",
+                          copyLen, originalLen);
+                return false;
+            }
+
+            size_t patchLen = originalLen;
 
             // Force memory writable — always VirtualProtect regardless of current state
             DWORD oldProtect = 0;

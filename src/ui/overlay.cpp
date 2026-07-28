@@ -464,7 +464,8 @@ void Overlay::RenderHostMenu() {
 
     ImGui::TextDisabled("Session password:");
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputText("##password", m_inputPassword, sizeof(m_inputPassword));
+    ImGui::InputText("##password", m_inputPassword, sizeof(m_inputPassword),
+                     ImGuiInputTextFlags_Password);
 
     ImGui::Spacing();
 
@@ -516,7 +517,8 @@ void Overlay::RenderJoinMenu() {
     ImGui::Spacing();
     ImGui::TextDisabled("Session password:");
     ImGui::SetNextItemWidth(-1);
-    ImGui::InputText("##pw", m_inputPassword, sizeof(m_inputPassword));
+    ImGui::InputText("##pw", m_inputPassword, sizeof(m_inputPassword),
+                     ImGuiInputTextFlags_Password);
 
     ImGui::Spacing();
 
