@@ -46,12 +46,20 @@ $pc2Share = $cfg.PC2_GAME_SHARE
 $pc2User = $cfg.PC2_USER
 $pc2Pass = $cfg.PC2_PASS
 
+# Y:, deliberately not Z:. Every deploy/sentinel script (devloop, deploypc2_joiner,
+# killpc2, launchpc2, killagentpc2, restartpc2_agent, mappc2) uses Z: and each one
+# begins by force-deleting it. Watching logs while cycling the loop is the whole point
+# of this script, so sharing the letter meant the two sides yanked each other's mount
+# mid-operation.
+$pc2Drive = 'Y:'
+$pc2LogPath = "$pc2Drive\ds2_seamless_coop.log"
+
 function Mount-Pc2 {
-    cmd /c "net use Z: /delete /y >nul 2>&1"
-    & net use Z: $pc2Share "/user:$pc2User" $pc2Pass /persistent:no 2>&1 | Out-Null
+    cmd /c "net use $pc2Drive /delete /y >nul 2>&1"
+    & net use $pc2Drive $pc2Share "/user:$pc2User" $pc2Pass /persistent:no 2>&1 | Out-Null
 }
 function Dismount-Pc2 {
-    cmd /c "net use Z: /delete /y >nul 2>&1"
+    cmd /c "net use $pc2Drive /delete /y >nul 2>&1"
 }
 
 # Alias to keep readable call sites; Dismount-Pc2 is the canonical name.
@@ -66,7 +74,7 @@ function Get-MergedLines {
     }
     Mount-Pc2
     try {
-        $pc2Path = 'Z:\ds2_seamless_coop.log'
+        $pc2Path = $pc2LogPath
         if (Test-Path $pc2Path) {
             $pc2Lines = Get-Content $pc2Path -Tail $NLines | ForEach-Object { "PC2 | $_" }
         }
@@ -113,7 +121,7 @@ while ($true) {
         }
         Mount-Pc2
         try {
-            $pc2Path = 'Z:\ds2_seamless_coop.log'
+            $pc2Path = $pc2LogPath
             if (Test-Path $pc2Path) {
                 $size = (Get-Item $pc2Path).Length
                 if ($size -lt $lastPc2Size) { $lastPc2Size = 0 }
