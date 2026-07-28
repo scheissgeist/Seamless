@@ -136,6 +136,36 @@ DS2 not running on either machine.
 
 `devloop.bat nolaunch` full pass: exit 0, PC1 + PC2 deploys OK, logs truncated.
 
+### Post-move network verification
+
+Sean confirmed after the above that **he has moved to a new place since the last test**, which
+is the actual cause of the IP drift in finding 3 and retroactively validates choosing Tailscale
+over LAN addresses — per-device Tailscale IPs survive a physical move, DHCP leases do not.
+
+That prompted checking the leg the TCP tests did not cover. The mod's peer-to-peer sync runs on
+**UDP 27015**; login working over TCP says nothing about it. Both directions were tested with
+real datagrams rather than inferred:
+
+- PC2 → PC1: `UDP_RECEIVED from 100.88.45.60:63903 -> 'DS2C-PROBE-FROM-PC2'` ✓
+- PC1 → PC2: `PC2_RECEIVED from 100.110.37.122 -> 'DS2C-PROBE-FROM-PC1'` ✓
+
+Other post-move facts:
+- **PC1's Ethernet is classified `Public`** by the new network (`Network 5`), the standard
+  post-move reclassification. The Tailscale adapter is `Private`.
+- **This currently does not block anything, because the Public and Private firewall profiles
+  are both disabled** (`Get-NetFirewallProfile` → Domain=True, Private=False, Public=False).
+  That is *why* PC2 can reach 50031 and 27015.
+- **Latent risk, deliberately not "fixed":** if the firewall is ever re-enabled, inbound 50031
+  and 27015 break and the symptom will be the same undifferentiated "service is not available"
+  popup. No allow rules were added, because the evidence does not support the action today —
+  the firewall is off, nothing is being blocked, and adding inert rules is a system-state change
+  with no current effect. If the firewall gets turned on, add inbound allow rules for TCP
+  50000/50005/50031 and UDP 27015 scoped to the Tailscale interface.
+- `Advertise = False` in the server config, so the server is **not** listed on the public ds3os
+  master server (`ds3os-master.timleonard.uk`). Sessions are private; no exposure from the move.
+- Tailscale reports the two machines connected **directly** (`192.168.0.154:41641`) rather than
+  via a relay, so routing is local-LAN speed despite using Tailscale addressing.
+
 ## Open threads
 
 ### Ready to run — needs both PCs and a human at the controls

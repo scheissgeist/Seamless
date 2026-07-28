@@ -36,7 +36,18 @@ What still breaks the playthrough:
 **Environment status (2026-07-28): pre-flighted and green.** Both machines carry identical DLL
 `5e509590`, matching key `96dbaef0`, and point at PC1's Tailscale address `100.110.37.122`. The
 server listens on 50000/50005/50031 and PC2 was confirmed — from PC2, over WinRM — to reach all
-three. `devloop.bat` runs clean end to end.
+three, plus **UDP 27015 verified in both directions** with real datagrams (that is the P2P sync
+channel; the TCP login ports say nothing about it). `devloop.bat` runs clean end to end.
+
+**Addressing is Tailscale, deliberately.** Sean moved house between the April tests and now,
+which is what drifted the LAN IPs and broke login. Tailscale IPs are per-device and survive a
+move; the two machines are connected directly over the local LAN anyway, so there is no latency
+cost. Do not "fix" these back to `192.168.0.x`.
+
+**Latent:** PC1's Ethernet is classified `Public` after the move, but the Public and Private
+firewall profiles are currently *disabled*, which is why inbound works. If the firewall is ever
+re-enabled, 50031 and 27015 will be blocked and the symptom is the same generic "service is not
+available" popup. Add inbound allow rules scoped to the Tailscale interface if that happens.
 
 Getting there required fixing three silent breakages that every record said were fine: a stale
 DLL in PC1's game folder, a deploy script that could not run (LF line endings vs `cmd`'s goto),
