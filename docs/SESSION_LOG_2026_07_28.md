@@ -434,6 +434,56 @@ session. Rotate the password first; the visibility decision is Sean's. Details i
   `PlayerSync::Update` self-disabling permanently on first exception. All are listed in the
   review doc.
 
+---
+
+## Session close — 15:24 PDT
+
+Sean called stop. State at close: **working tree clean, 15 commits, `main` 37 ahead of
+`origin/main`, nothing pushed.** Server.exe was left running on PC1; DS2 is not.
+
+### Every commit, in order
+
+| Commit | What |
+|---|---|
+| `fff0691` | `PROJECT_NORTH_STAR.md` + `docs/PROJECT_REVIEW_2026_07_27.md` (20-agent audit) |
+| `f9abbb3` | Three crash paths, CRLF batch endings, stale host address |
+| `2282905` | Session log; north star to green environment |
+| `2210d2a` | Post-move network verification; UDP 27015 proof both directions |
+| `00e7dd7` | `PatchRegistry` — version gate, full-instruction verify, rollback, audit point |
+| `9a175bf` | TeamType stops writing to unidentified memory |
+| `6ac03a3` | `stage_dist` fails loudly; `verify_launch.bat` added to devloop |
+| `9224081` | README/PROCESS/CODE_REVIEW/HANDOFF/CHANGELOG corrected |
+| `d27a3fd` | Password masking; `PatchRSAKey` key-slot overrun guard |
+| `c50a475` | Session log + north star for the first automog pass |
+| `1a44210` | Transient sync faults retried; module-relative file paths |
+| `725b8b0` | `docs/DEVLOOP_SETUP.md` cold-start guide |
+| `ff6115d` | `tail_logs` moved to `Y:` to end the drive-letter race |
+| `4f3fefc` | Phantom-left ambiguity logged; review severity corrected |
+| `e4fb3bc` | Overlay shows configured port; review corrections recorded |
+
+### The single next action
+
+**Play it.** `devloop.bat build`, then in one sitting test bonfire rest as guest, guest
+death, and a real boss kill. Six patches have been "deployed, unconfirmed" across four
+sessions and one live session closes all of them. Everything else is downstream of knowing
+those results.
+
+Two log lines to watch, because neither code path has ever executed:
+- `PatchRegistry: '<name>' PATCHED at exe+0x...` — four expected on session create. A
+  `MISMATCH` line means the exe changed and the patch was correctly refused.
+- `TeamType resolved via CT pointer chain` — the deterministic path. `TeamType accepted at
+  ...` means the sweep fallback ran instead; the ambiguity warning means nothing was
+  written and phantom permissions are unpatched.
+
+### What this session actually was
+
+It started as "how are we doing" and became an environment excavation. The headline is not
+any single fix — it is that **three months of state that every record called green was
+silently broken in three independent ways**: a stale DLL in PC1's game folder, a deploy
+script that could not run at all, and a host address that had drifted out from under both
+the server config and the joiner ini. `git status` was clean. The session logs said
+deployed. The commits were all there. None of it was true on disk.
+
 ## What a cold reader should take from this
 
 Three months of "deployed and ready" state was, on inspection, a stale binary, a deploy
