@@ -103,6 +103,8 @@ key-slot overrun guard.
 
 - **This file** — the axis. Ship criterion, phase, constraints.
 - `docs/PROJECT_REVIEW_2026_07_27.md` — full audit with file:line evidence for everything above.
+- `docs/DEVLOOP_SETUP.md` — cold start for the two-PC harness, plus the environment
+  verification checklist and the common-failure table.
 - `docs/SESSION_LOG_YYYY_MM_DD.md` — per-session narrative. The Apr 27 log holds the most recent
   open threads.
 - `docs/DS2_PHANTOM_REMOVAL_RESEARCH.md`, `docs/DS2_REVERSE_ENGINEERING_RESEARCH.md` — RE findings.

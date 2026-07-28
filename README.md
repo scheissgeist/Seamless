@@ -112,6 +112,9 @@ cmake --build build --config Release
 
 The server is not built from this repo — see `third_party/ds3os`.
 
+For the two-machine development setup (the `devloop` harness, the PC2 agent, WinRM, key
+management), see **[docs/DEVLOOP_SETUP.md](docs/DEVLOOP_SETUP.md)**.
+
 ## Credits
 
 - [ds3os](https://github.com/TLeonardUK/ds3os) by TLeonardUK — server and protobuf interception technique
