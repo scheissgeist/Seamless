@@ -33,9 +33,16 @@ What still breaks the playthrough:
 3. Sign visibility is asymmetric (workaround: host places, guest summons).
 4. World state — fog walls, doors, chests, event flags — is not synced at all.
 
-The project has been idle since 2026-04-27. Treat every "deployed" claim in the session logs as
-**unverified until re-checked against the live environment** (DLL timestamps in both game folders,
-`Server.exe` up with `verify_keys.bat` passing, WinRM agent alive). LAN IPs changed mid-project.
+**Environment status (2026-07-28): pre-flighted and green.** Both machines carry identical DLL
+`5e509590`, matching key `96dbaef0`, and point at PC1's Tailscale address `100.110.37.122`. The
+server listens on 50000/50005/50031 and PC2 was confirmed — from PC2, over WinRM — to reach all
+three. `devloop.bat` runs clean end to end.
+
+Getting there required fixing three silent breakages that every record said were fine: a stale
+DLL in PC1's game folder, a deploy script that could not run (LF line endings vs `cmd`'s goto),
+and a host address that had drifted with DHCP. See `docs/SESSION_LOG_2026_07_28.md`. The lesson
+is durable: **the environment is a read path, and it goes stale silently.** Re-verify by hash and
+by reachability from the far machine before trusting any "deployed" claim in a log.
 
 ## Forbidden moves
 
@@ -59,16 +66,18 @@ The project has been idle since 2026-04-27. Treat every "deployed" claim in the 
 
 In order — each is unblocked and needs no decision:
 
-1. Rotate the BATCOMPUTER password; decide public-vs-private for the repo. *(Sean's hands)*
-2. Fix the three crash bugs: `_TRUNCATE` on the `strncpy_s` calls, guards on `std::stoi`, and the
-   detach-path thread joins. Local, testable at build time.
-3. Add `verify_keys.bat` to `devloop.bat` before the server start (one line), and the truncation
-   reset in `tail_logs.ps1` (two lines).
-4. Run `tools/ghidra_respawn_finder.py`; triage for a function that writes `[reg+0x16C]` **and**
-   appears in the `exe+0x17DC40` callgraph. *(Sean's hands — Ghidra)*
-5. One two-PC live session that tests bonfire rest, guest death, and a real boss kill. Record results
-   so those threads finally close.
-6. Rewrite `README.md` / `PROCESS.md` to describe the custom-server architecture the code actually uses.
+1. **Play it.** `devloop.bat build`, then in one sitting test bonfire rest as guest, guest death,
+   and a real boss kill. Six patches have been "deployed, unconfirmed" across three sessions and
+   a single live session closes all of them. This is the only thing standing between the project
+   and knowing where it actually is. *(Sean's hands — two PCs)*
+2. Run `tools/ghidra_respawn_finder.py`; triage for a function that writes `[reg+0x16C]` **and**
+   appears in the `exe+0x17DC40` callgraph. Unblocks true in-world respawn. *(Sean's hands — Ghidra)*
+3. Rotate the BATCOMPUTER password; decide public-vs-private for the repo. *(Sean's hands)*
+4. Rewrite `README.md` / `PROCESS.md` to describe the custom-server architecture the code actually uses.
+5. Exe fingerprint + full-byte verify on the dismissal patch (review §4.1, §4.2).
+
+Done 2026-07-28: the three crash bugs (`_TRUNCATE`, `stoi` guards, loader-lock shutdown), the
+devloop `verify_keys` gate, the `tail_logs` truncation reset, and the environment repair.
 
 ## Where state lives
 
