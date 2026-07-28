@@ -291,6 +291,94 @@ which became a line break and truncated the argument. Rule 22 in practice.
 `IdentifyModule()` has. The TeamType paths need a live phantom. Both will first exercise
 during the two-PC session, and both log clearly when they do.
 
+---
+
+## Session 3 — 11:39 PDT (automog, continued)
+
+Second `2`. Continued down the review's remaining non-blocked items.
+
+### Sync no longer dies permanently on one fault (commit `1a44210`)
+
+`PlayerSync::Update` set `m_initialized = false` on its **first** exception, killing
+position, state, phantom-timer and permission sync for the rest of the session with only a
+log line. Every memory read inside it is already SEH-guarded and returns false on failure,
+so an exception reaching that handler is transient — a pointer chain torn down mid-read
+during a load or area transition, which is routine across a full playthrough. It now backs
+off and re-arms, giving up only after 10 faults inside 10 seconds, and logs only the first
+of a burst so a per-frame fault cannot flood the log.
+
+This one mattered most for the ship criterion: a single loading-screen hiccup silently
+ending co-op sync is exactly the kind of thing that would have been blamed on the mod being
+flaky.
+
+### A wrong comment that an audit had inherited (same commit)
+
+`overlay.cpp` claimed the process CWD is `C:\Program Files (x86)\Steam` under a Steam URI
+launch, and review §7 repeated that as a real defect affecting the logger, ini and key probe.
+
+**Measured: it is false.** `Logger::Initialize` opens its path verbatim, that path is
+relative, and the log has always landed in the Game folder — with no stray file in Steam's
+root. CWD is the Game folder.
+
+Building paths from the module directory is still correct, because nothing guarantees CWD
+for the launcher executables or a manual run, so the four call sites now share a
+`GetModuleDirectory()` helper rather than one open-coded copy. But the justification is now
+accurate, and the review's claim is corrected rather than left to mislead again. Verified by
+driving: log in the game folder, "Configuration loaded from file", key resolved — and it now
+logs its full absolute path, a better diagnostic than the bare filename.
+
+### Cold-start documentation (commit `725b8b0`)
+
+`docs/DEVLOOP_SETUP.md`. The only record of how to stand this up was `echo` output at the
+end of `installpc2_agent.bat` — readable only after you already knew to run it. Nothing
+described `local.env.bat`, the agent, WinRM, where `Server.exe` comes from, or the key
+requirement. A fresh clone on a new machine was not recoverable from the repo.
+
+Two sections earned by this session: an environment verification checklist that insists on
+comparing MD5s rather than timestamps and on testing reachability **from PC2**, and a
+common-failure table covering the service-not-available ambiguity, the LF/`goto` breakage,
+the `Z:` race, and what an `UNKNOWN build` line means.
+
+### `Z:` drive race fixed rather than documented around (commit `ff6115d`)
+
+`tail_logs -Watch` remounted `Z:` every 2s while all eight deploy/sentinel scripts also use
+`Z:` and each force-deletes it first — so watching logs while cycling the loop, the exact
+intended use, had the two sides yanking each other's mount. The watcher now uses `Y:`.
+
+Verified by running `tail_logs -Watch` as a background job through a full
+`devloop nolaunch`: devloop exit 0, watcher still `Running` afterwards, no leftover mappings
+on either letter. Chose this over converting eight scripts to letterless UNC paths — one
+line, no behaviour change elsewhere. UNC remains the tidier end state (review §6.4).
+
+### Phantom-left ambiguity surfaced, and the review corrected (commit `4f3fefc`)
+
+`OnPhantomLeft` drops the first non-local player because the message does not say which
+phantom left. **Checked the blast radius before touching it**, because the review rated this
+a correctness debt: the entries are display-only. They feed the overlay player list and the
+HUD count and nothing else — `player_sync` only ever looks itself up by local ID, and
+genuinely P2P-connected peers are removed by their real ID via `packet_handler` and
+`peer_manager`. So the symptom is a wrong **name** vanishing from the HUD, not a desynced
+session. Downgraded in the notes rather than left recorded as worse than it is.
+
+Behaviour unchanged; it now names the phantom removed and warns explicitly when more than
+one was connected. **Deliberately did not invent a fix** — correlating the leave needs the
+steam_id parsed out of the protobuf, and that layout has to be established against a live
+multi-phantom session. Guessing a field offset would be worse than the current behaviour.
+
+### Overlay shows the real port (commit below)
+
+The host menu printed `27015` in three places while the bound port comes from the ini, so
+changing `port` produced a menu telling friends the wrong number. Now reads
+`PeerManager::GetPort()`.
+
+### Final state
+
+- `build.bat` clean; final DLL 847,872 bytes staged 11:59.
+- `devloop.bat nolaunch` exit 0; both machines deployed with identical binaries.
+- Full boot smoke test: `Configuration loaded from file`, `PatchRegistry: ... -> KNOWN
+  build`, `RSA key patching complete`, `MOD INITIALIZED SUCCESSFULLY`, and **zero ERROR or
+  WARNING lines** in the whole log.
+
 ## Open threads
 
 ### Ready to run — needs both PCs and a human at the controls

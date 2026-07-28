@@ -96,8 +96,14 @@ Done 2026-07-28: the three crash bugs (`_TRUNCATE`, `stoi` guards, loader-lock s
 the environment repair; `PatchRegistry` (exe fingerprint gate, full-instruction verify,
 rollback, single audit point); TeamType no longer writing to unidentified memory; devloop
 `verify_keys` gate, launch verification and honest `stage_dist`; `tail_logs` truncation
-reset; README/PROCESS/CODE_REVIEW/HANDOFF/CHANGELOG corrections; password masking; RSA
-key-slot overrun guard.
+reset and its own drive letter; README/PROCESS/CODE_REVIEW/HANDOFF/CHANGELOG corrections;
+`docs/DEVLOOP_SETUP.md`; password masking; RSA key-slot overrun guard; transient sync
+faults retried instead of disabling co-op for the session; module-relative file paths;
+phantom-left ambiguity logged; overlay shows the configured port.
+
+Two review findings were corrected rather than fixed, because checking them showed the
+reports were wrong: the CWD/relative-path defect did not exist (CWD is the Game folder),
+and the `OnPhantomLeft` bug is display-only, not a session desync.
 
 ## Where state lives
 

@@ -340,6 +340,12 @@ both machines, with a sentinel-file agent on PC2 and WinRM as recovery.
   non-local player, not the one who left — wrong with 2+ phantoms, which the cap patch
   (`player_sync.cpp:178-246`, 3→6) explicitly enables. `g_guestDiedAtMs` has the same single-global
   problem.
+  **Severity downgraded 2026-07-28:** these entries are display-only — they feed the overlay
+  player list and HUD count and nothing else (`player_sync` looks itself up by local ID;
+  real P2P peers are removed by actual ID in `packet_handler`/`peer_manager`). The symptom is
+  a wrong *name* leaving the HUD, not a desynced session. The ambiguity is now logged
+  explicitly; the real fix needs the steam_id parsed from the protobuf, which requires a live
+  multi-phantom session to establish.
 - **`PlayerSync::Update` self-disables permanently** on the first exception
   (`player_sync.cpp:474-478`, `m_initialized = false`) — one transient bad pointer during a loading
   screen silently kills all sync for the rest of the session, with only a log line.
@@ -352,10 +358,13 @@ both machines, with a sentinel-file agent on PC2 and WinRM as recovery.
   **Keep the history comments when trimming** — they encode crash post-mortems.
 - **Port 27015 hardcoded in UI** (`overlay.cpp:433,448`, `session_manager.cpp:117`) while the real
   port comes from the ini — changing `port` gives a UI that displays the wrong one.
-- **Relative paths depend on CWD.** `overlay.cpp:171-188` documents that CWD is
-  `C:\Program Files (x86)\Steam` under a Steam-URI launch and works around it for `last_join_ip`, but
-  the logger (`dllmain.cpp:56`), the ini (`mod.cpp:298,353`), and the RSA key probe (`mod.cpp:107-112`)
-  never got the same fix.
+- ~~**Relative paths depend on CWD.**~~ **CORRECTED 2026-07-28 — this finding was wrong.**
+  It was built on a comment in `overlay.cpp` claiming CWD is `C:\Program Files (x86)\Steam`
+  under a Steam-URI launch. Measured: CWD is the **Game folder**. `Logger::Initialize` opens
+  its relative path verbatim and the log has always landed correctly, with no stray file in
+  Steam's root. The paths were never broken. They were still moved onto a shared
+  `GetModuleDirectory()` helper because nothing guarantees CWD for the launcher executables,
+  but the defect as reported did not exist — an inherited comment produced a phantom finding.
 - **Pattern scanners walk the full image unguarded** (`pattern_scanner.cpp:44-77`,
   `network_hooks.cpp:426-431,454-459`) while every other read path is SEH-guarded, and the AOB scan
   runs exactly once at init even though `mod.cpp:128-130` acknowledges SteamStub unpacking timing.

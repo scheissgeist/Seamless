@@ -407,6 +407,11 @@ void Overlay::RenderHostMenu() {
     if (cachedLocalIP.empty()) cachedLocalIP = GetLocalIP();
     EnsurePublicIPFetched();
 
+    // Show the port we actually bound, not a literal. These strings hardcoded 27015
+    // while the real value comes from the ini, so changing `port` produced a menu that
+    // told friends to connect to the wrong one.
+    const unsigned coopPort = DS2Coop::Network::PeerManager::GetInstance().GetPort();
+
     // IP addresses hidden by default (streamer safety)
     static bool showIPs = false;
 
@@ -425,7 +430,7 @@ void Overlay::RenderHostMenu() {
         // Public IP
         if (g_publicIPFetched && !g_publicIP.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.8f, 0.7f, 0.2f, 1.0f));
-            ImGui::Text("  Public:  %s : 27015", g_publicIP.c_str());
+            ImGui::Text("  Public:  %s : %u", g_publicIP.c_str(), coopPort);
             ImGui::PopStyleColor();
             ImGui::SameLine();
             if (ImGui::SmallButton("Copy##pub")) {
@@ -440,7 +445,7 @@ void Overlay::RenderHostMenu() {
 
         // LAN / Hamachi IP
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.8f, 0.7f, 0.2f, 1.0f));
-        ImGui::Text("  LAN:     %s : 27015", cachedLocalIP.c_str());
+        ImGui::Text("  LAN:     %s : %u", cachedLocalIP.c_str(), coopPort);
         ImGui::PopStyleColor();
         ImGui::SameLine();
         if (ImGui::SmallButton("Copy##lan")) {
@@ -451,7 +456,7 @@ void Overlay::RenderHostMenu() {
 
     ImGui::Spacing();
     ImGui::TextDisabled("Friends on the same network use LAN IP.");
-    ImGui::TextDisabled("Friends online need Public IP + port 27015 forwarded.");
+    ImGui::TextDisabled("Friends online need Public IP + UDP %u forwarded.", coopPort);
 
     ImGui::Spacing();
     ImGui::Separator();
