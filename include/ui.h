@@ -5,6 +5,7 @@
 #include <vector>
 #include <thread>
 #include <mutex>
+#include <atomic>
 
 namespace DS2Coop::UI {
 
@@ -14,13 +15,15 @@ public:
     static TitleScreenNotifier& GetInstance();
     void Start();
     void Stop();
+    // Stop without joining — safe to call from DllMain, where a join would deadlock.
+    void SignalStop();
 
 private:
     TitleScreenNotifier() = default;
     ~TitleScreenNotifier();
     HWND FindGameWindow();
     void UpdateThread();
-    bool m_running = false;
+    std::atomic<bool> m_running{false};
     std::thread m_thread;
 };
 

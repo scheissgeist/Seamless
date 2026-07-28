@@ -126,6 +126,7 @@ public:
 
     uint64_t GetLocalPlayerId() const { return m_localPlayerId; }
     const std::string& GetSessionPassword() const { return m_sessionPassword; }
+    uint16_t GetPort() const { return m_port; }
 
 private:
     PeerManager() = default;

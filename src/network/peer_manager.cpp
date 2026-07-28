@@ -136,11 +136,14 @@ bool PeerManager::JoinSession(const std::string& address, uint16_t port, const s
     handshake.version = 1;
     handshake.playerId = m_localPlayerId;
     std::string charName = DS2Coop::Sync::PlayerSync::GetInstance().GetLocalCharacterName();
-    strncpy_s(handshake.playerName, charName.empty() ? "Player" : charName.c_str(), sizeof(handshake.playerName));
+    // _TRUNCATE, not sizeof(): a source longer than the destination is a constraint
+    // violation that fast-fails the process (0xC0000409). Character names reach 93 UTF-8
+    // bytes (31 wchars, CJK = 3 bytes each) against a 32-byte field.
+    strncpy_s(handshake.playerName, charName.empty() ? "Player" : charName.c_str(), _TRUNCATE);
     // Send password + Steam ID so host can whitelist our signs
     std::string steamId = DS2Coop::Hooks::ProtobufHooks::GetLocalSteamId();
     std::string pwWithSteam = password + "|" + steamId;
-    strncpy_s(handshake.password, pwWithSteam.c_str(), sizeof(handshake.password));
+    strncpy_s(handshake.password, pwWithSteam.c_str(), _TRUNCATE);
 
     // Send to host
     sockaddr_in hostAddr{};
@@ -429,7 +432,7 @@ void PeerManager::HandleHandshakePacket(const HandshakePacket* hs, const sockadd
         response.version = 1;
         response.playerId = m_localPlayerId;
         std::string hostName = DS2Coop::Sync::PlayerSync::GetInstance().GetLocalCharacterName();
-        strncpy_s(response.playerName, hostName.empty() ? "Host" : hostName.c_str(), sizeof(response.playerName));
+        strncpy_s(response.playerName, hostName.empty() ? "Host" : hostName.c_str(), _TRUNCATE);
         response.password[0] = '\0'; // never echo the password back
 
         SOCKET sock = reinterpret_cast<SOCKET>(m_socket);

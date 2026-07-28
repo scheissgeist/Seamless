@@ -95,6 +95,9 @@ while ($true) {
         $newLines = @()
         if (Test-Path $pc1Log) {
             $size = (Get-Item $pc1Log).Length
+            # devloop truncates both logs each cycle; without this reset the saved offset
+            # stays past EOF and new output is silently dropped until the log regrows.
+            if ($size -lt $lastPc1Size) { $lastPc1Size = 0 }
             if ($size -gt $lastPc1Size) {
                 $stream = [System.IO.File]::Open($pc1Log, 'Open', 'Read', 'ReadWrite')
                 try {
@@ -113,6 +116,7 @@ while ($true) {
             $pc2Path = 'Z:\ds2_seamless_coop.log'
             if (Test-Path $pc2Path) {
                 $size = (Get-Item $pc2Path).Length
+                if ($size -lt $lastPc2Size) { $lastPc2Size = 0 }
                 if ($size -gt $lastPc2Size) {
                     $bytes = [System.IO.File]::ReadAllBytes($pc2Path)
                     $newSlice = $bytes[$lastPc2Size..($size - 1)]

@@ -1,0 +1,8 @@
+# cmd.exe seeks batch files by byte offset and assumes CRLF terminators. An LF-only .bat
+# reads one byte late after a goto, which eats the first character of the target line
+# ("goto pc1_var_ok" -> "'c1_var_ok' is not recognized"). Checked out LF, deploylocal_host.bat
+# failed this way and PC1's game folder silently kept a stale DLL. Keep these CRLF on disk.
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+*.vbs  text eol=crlf

@@ -111,12 +111,21 @@ bool SessionManager::JoinSession(const std::string& address, const std::string& 
     m_isHost = false;
     m_sessionPassword = password;
 
-    // Parse address (ip or ip:port)
+    // Parse address (ip or ip:port). The port text is whatever the user typed into the
+    // overlay, so std::stoi would throw on "1.2.3.4:" or "1.2.3.4:abc" and, being uncaught
+    // through the Present hook, terminate the game.
     size_t colonPos = address.find(':');
     std::string ip = address.substr(0, colonPos);
-    uint16_t port = 27015;
+    uint16_t port = Network::PeerManager::GetInstance().GetPort();
     if (colonPos != std::string::npos) {
-        port = static_cast<uint16_t>(std::stoi(address.substr(colonPos + 1)));
+        const std::string portText = address.substr(colonPos + 1);
+        try {
+            unsigned long parsed = std::stoul(portText);
+            if (parsed == 0 || parsed > 65535) throw std::out_of_range(portText);
+            port = static_cast<uint16_t>(parsed);
+        } catch (const std::exception&) {
+            LOG_ERROR("Invalid port in join address '%s' - using %u", address.c_str(), port);
+        }
     }
 
     // Initialize sync systems BEFORE joining P2P so the handshake has the real name

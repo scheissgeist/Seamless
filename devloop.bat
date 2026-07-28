@@ -86,6 +86,15 @@ echo [devloop] logs truncated on both PCs
 
 REM --- Optionally launch both ---
 if %LAUNCH_DO%==1 (
+    REM A client key that doesn't match the server keypair fails login as the generic
+    REM "DARK SOULS II service is not available" popup, which reads as dead Bandai servers.
+    REM That cost a full session on 2026-04-06. StartServer.bat gates on this; devloop must too.
+    call "%ROOT%dist\host\verify_keys.bat"
+    if errorlevel 1 (
+        echo [devloop] RSA key verification FAILED - not starting server
+        exit /b 1
+    )
+
     REM PC1 host: start the server first, then DS2.
     echo [devloop] starting PC1 server...
     powershell -NoProfile -Command "Get-Process -Name Server -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500; Start-Process -FilePath '%ROOT%dist\host\Server\Server.exe' -WorkingDirectory '%ROOT%dist\host\Server' -WindowStyle Hidden"

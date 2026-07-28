@@ -18,6 +18,7 @@
 #include "../../include/address_resolver.h"
 #include <fstream>
 #include <chrono>
+#include <stdexcept>
 #include <utility>
 
 using namespace DS2Coop;
@@ -225,13 +226,26 @@ bool SeamlessCoopMod::Initialize() {
     return true;
 }
 
-void SeamlessCoopMod::Shutdown() {
+void SeamlessCoopMod::Shutdown(bool underLoaderLock) {
     if (!m_initialized) return;
 
     LOG_INFO("Shutting down mod...");
 
-    // Signal update thread to stop, then wait
+    // Signal every loop to stop. Threads observe this flag and exit on their own.
     m_initialized = false;
+
+    // Under the loader lock (DllMain), a thread cannot finish terminating — LdrShutdownThread
+    // needs the same lock we are holding — so waiting on one is a deadlock, and freeing
+    // MinHook trampolines out from under a running game thread is a crash. Signal and leave;
+    // on process exit the OS reclaims all of it, and this DLL is a dinput8 proxy that lives
+    // for the process lifetime, so there is no legitimate FreeLibrary path to clean up for.
+    if (underLoaderLock) {
+        Hooks::ProtobufHooks::SetSeamlessActive(false);
+        UI::TitleScreenNotifier::GetInstance().SignalStop();
+        LOG_INFO("Mod shutdown (loader lock: signalled threads, hooks left installed)");
+        return;
+    }
+
     if (m_updateThread) {
         WaitForSingleObject(m_updateThread, 3000);
         CloseHandle(m_updateThread);
@@ -290,10 +304,29 @@ void SeamlessCoopMod::UninstallHooks() {
     // Handled in Shutdown()
 }
 
+namespace {
+// std::stoi throws on non-numeric or oversized input. An uncaught throw out of LoadConfig
+// terminates the game process, so a typo in the ini must not be fatal.
+uint16_t ParseU16(const std::string& key, const std::string& value, uint16_t fallback) {
+    try {
+        unsigned long parsed = std::stoul(value);
+        if (parsed == 0 || parsed > 65535) {
+            LOG_WARNING("Config '%s' out of range (%s), using %u", key.c_str(), value.c_str(), fallback);
+            return fallback;
+        }
+        return static_cast<uint16_t>(parsed);
+    } catch (const std::exception&) {
+        LOG_WARNING("Config '%s' not a number ('%s'), using %u", key.c_str(), value.c_str(), fallback);
+        return fallback;
+    }
+}
+} // namespace
+
 void SeamlessCoopMod::LoadConfig() {
     LOG_INFO("Loading configuration...");
 
     m_config = ModConfig{};
+    const ModConfig defaults{};
 
     std::ifstream configFile("ds2_seamless_coop.ini");
     if (configFile.is_open()) {
@@ -317,9 +350,9 @@ void SeamlessCoopMod::LoadConfig() {
                 } else if (key == "debug_logging") {
                     m_config.debug_logging = (value == "true" || value == "1");
                 } else if (key == "max_players") {
-                    m_config.max_players = static_cast<uint16_t>(std::stoi(value));
+                    m_config.max_players = ParseU16(key, value, defaults.max_players);
                 } else if (key == "port") {
-                    m_config.port = static_cast<uint16_t>(std::stoi(value));
+                    m_config.port = ParseU16(key, value, defaults.port);
                 } else if (key == "allow_invasions") {
                     m_config.allow_invasions = (value == "true" || value == "1");
                 } else if (key == "sync_bonfires") {
@@ -331,7 +364,7 @@ void SeamlessCoopMod::LoadConfig() {
                 } else if (key == "server_ip") {
                     m_config.server_ip = value;
                 } else if (key == "server_port") {
-                    m_config.server_port = static_cast<uint16_t>(std::stoi(value));
+                    m_config.server_port = ParseU16(key, value, defaults.server_port);
                 } else if (key == "use_custom_server") {
                     m_config.use_custom_server = (value == "true" || value == "1");
                 }

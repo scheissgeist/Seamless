@@ -39,7 +39,9 @@ public:
     static SeamlessCoopMod& GetInstance();
     
     bool Initialize();
-    void Shutdown();
+    // underLoaderLock: called from DllMain, where joining a thread deadlocks and freeing
+    // hook trampolines can crash a running game thread. Signals threads and returns.
+    void Shutdown(bool underLoaderLock = false);
     
     bool IsInitialized() const { return m_initialized; }
     GameVersion GetGameVersion() const { return m_gameVersion; }

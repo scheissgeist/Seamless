@@ -24,6 +24,15 @@ void TitleScreenNotifier::Start() {
     m_thread = std::thread(&TitleScreenNotifier::UpdateThread, this);
 }
 
+void TitleScreenNotifier::SignalStop() {
+    m_running = false;
+    // Detach rather than join: the caller holds the loader lock, so the thread cannot finish
+    // terminating until we return. Detaching also keeps ~std::thread from calling terminate().
+    if (m_thread.joinable()) {
+        m_thread.detach();
+    }
+}
+
 void TitleScreenNotifier::Stop() {
     m_running = false;
     if (m_thread.joinable()) {
