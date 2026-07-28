@@ -109,6 +109,16 @@ if %LAUNCH_DO%==1 (
         exit /b 1
     )
     echo [devloop] launch requests sent to both PCs
+
+    REM "Requests sent" is not "the mod loaded". Both launches are fire-and-forget
+    REM Steam URIs, and the PC2 agent silently ignores a launch it thinks is stale,
+    REM so without this the loop reported success for a cycle where nothing started.
+    REM Wait for the mod's own completion banner to appear in each log.
+    call "%ROOT%verify_launch.bat"
+    if errorlevel 1 (
+        echo [devloop] LAUNCH VERIFICATION FAILED - see above
+        exit /b 1
+    )
 ) else (
     echo [devloop] nolaunch set, skipping launch
 )
