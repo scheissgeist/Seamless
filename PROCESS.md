@@ -26,6 +26,13 @@ What we built is simpler but functional:
 - We don't run a custom server — we use FromSoft's server but block disconnect messages
 - We don't replicate animations — the game does that natively during co-op
 
+> **Superseded, April 2026.** The second point is no longer true. FromSoftware's DS2
+> matchmaking servers were unreachable, so the project moved to a self-hosted ds3os fork:
+> the mod now patches the server hostname and the client's embedded RSA public key and
+> redirects ports 50031/50000/50010+ to it. Disconnect blocking still works exactly as
+> described — it is now one of two mechanisms, not the only one. See README.md for the
+> current architecture. This document is kept as a record of the February 4 build.
+
 ## The Process
 
 ### Phase 1: Research (Minutes, Not Months)
@@ -129,7 +136,11 @@ This mod is simpler than LukeYui's because:
 
 2. **No boss/bonfire state sync to game memory** — when player A kills a boss, player B's game world doesn't update. The fog gate stays up for them.
 
-3. **No custom server** — we're still using FromSoft's servers. If they detect modified traffic, there's a softban risk (low, but nonzero).
+3. ~~**No custom server** — we're still using FromSoft's servers. If they detect modified traffic, there's a softban risk (low, but nonzero).~~
+   **No longer true (April 2026):** the project now runs a self-hosted ds3os fork and no
+   traffic reaches FromSoftware at all, so the softban concern is moot. The replacement
+   risk is key management: client and server must share a keypair or login fails with an
+   error that names nothing.
 
 4. **No animation/equipment sync** — the game handles this natively during co-op, but we don't add anything beyond what the game provides.
 

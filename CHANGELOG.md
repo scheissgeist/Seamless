@@ -4,7 +4,52 @@ All notable changes to the DS2 Seamless Co-op mod are documented here.
 
 ---
 
-## [Unreleased] — February 4, 2026
+## [Unreleased] — July 28, 2026
+
+### Patch safety
+- New `PatchRegistry`: every byte written into `DarkSoulsII.exe` goes through one place.
+  The exe is identified by its PE `TimeDateStamp` + `SizeOfImage` at boot and **all
+  fixed-address patches are skipped on an unrecognised build** instead of being applied
+  blind. Previously the version was assumed, never checked.
+- Patch sites now verify the **full instruction** before writing. The phantom-dismissal
+  patch checked only the `E8` opcode before NOPing five bytes, so any unrelated `CALL` at
+  that address would have been clobbered by a game update.
+- Original bytes are recorded per site and restored on shutdown (skipped under the loader
+  lock, where rewriting live code pages is the more dangerous option).
+- All four patch-site byte sequences re-derived from the shipped binary and re-read from
+  the running process. This is also the first committed evidence for the two player-cap
+  RVAs.
+- The TeamType scan no longer writes to memory it has not identified. It now prefers a
+  deterministic pointer chain, and its sweep fallback requires a unique, stable candidate
+  before writing anything — ambiguity is reported rather than resolved by guessing.
+
+### Crash fixes
+- `strncpy_s` calls used `sizeof(dest)` as the count, which is a constraint violation that
+  hard-kills the process. A CJK character name or a password over ~45 characters triggered
+  it on host and join. Now `_TRUNCATE`.
+- `std::stoi` on ini values and on the typed join address could throw uncaught and
+  terminate the game. Now range-checked with a logged fallback.
+- `Shutdown` ran under the loader lock, where joining a thread deadlocks and freeing hook
+  trampolines can crash a running game thread. `DllMain` now signals and returns.
+
+### Tooling
+- `devloop` verifies RSA keys before starting the server, and now verifies that both mods
+  actually reported ready instead of declaring success after firing two Steam URIs.
+- `stage_dist` checks every copy and fails loudly; it previously reported success while
+  leaving a stale DLL that then deployed to both machines.
+- All batch files converted to CRLF and pinned via `.gitattributes` — LF endings made
+  `cmd`'s `goto` land a byte late, which stopped `deploylocal_host.bat` running at all.
+- `tail_logs` handles log truncation instead of silently dropping output.
+
+### Docs
+- README rewritten to describe the custom-server architecture the code actually uses.
+- `PROCESS.md`, `CODE_REVIEW.md` and `HANDOFF_2026_04_06.md` annotated where superseded
+  or disproven.
+- Added `PROJECT_NORTH_STAR.md` and `docs/PROJECT_REVIEW_2026_07_27.md`.
+
+---
+
+## [Earlier] — February 4, 2026
 
 ### Summary
 

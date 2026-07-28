@@ -4,6 +4,15 @@
 **Status:** First successful test with a friend confirmed  
 **Codebase:** `E:\Seamless` (DS2:SotFS Seamless Co-op mod)
 
+> ⚠️ **Historical snapshot — do not treat as current.** This describes the February 4
+> build. Since then the project moved to a self-hosted ds3os server, and the incoming
+> block list documented below was deliberately narrowed on April 6 to
+> `DisconnectSession`, `BanishPlayer`, `RemoveSign`, `RejectSign` — blocking the wider
+> set listed here is what broke death and respawn. Current mechanism lives in
+> `src/hooks/session_hooks.cpp`; current state lives in `PROJECT_NORTH_STAR.md` and the
+> latest `docs/SESSION_LOG_*.md`. A newer audit is at
+> `docs/PROJECT_REVIEW_2026_07_27.md`.
+
 ---
 
 ## Table of Contents
