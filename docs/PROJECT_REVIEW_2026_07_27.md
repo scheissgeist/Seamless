@@ -37,7 +37,7 @@ Specifically:
 
 `github.com/scheissgeist/Seamless` is **PUBLIC** (`gh repo view --json visibility` →
 `{"isPrivate":false,"visibility":"PUBLIC"}`). At the `origin/main` tip (`2b861bd`, 2026-04-16) the
-BATCOMPUTER Windows credentials (user `Batman`, password `S0mbrer0`) appear in six files:
+BATCOMPUTER Windows credentials (user `Batman`, password `<password>`) appear in six files:
 
 ```
 deploypc2_joiner.bat
